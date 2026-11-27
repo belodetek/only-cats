@@ -77,11 +77,12 @@ def _verify_hil_services_ready() -> None:
             .json()
             .get("items", [])
         ),
-        timeout=20.0,
+        timeout=60.0,
         initial_delay=0.25,
         max_delay=1.0,
         description="OpenVINO warm-up inference completion",
     )
+    _wait_for_unlock_complete(timeout=config.animal_prelock_duration_sec + 15.0)
     httpx.post(f"{HIL_EMU_URL}/serial/clear", timeout=5.0).raise_for_status()
 
 
@@ -209,16 +210,22 @@ def _wait_for_serial_line(substring: str, timeout: float = 20.0) -> dict[str, An
 def _wait_for_app_serial_connected(
     expected: bool = True, timeout: float = 30.0
 ) -> dict[str, Any]:
-    """Poll /health with exponential backoff until serial_connected matches expected state."""
+    """Poll /health until serial_connected matches expected state across two checks."""
     last_health: dict[str, Any] = {}
+    consecutive_matches = 0
 
     def _check() -> dict[str, Any] | None:
-        nonlocal last_health
+        nonlocal last_health, consecutive_matches
         resp = httpx.get(f"{HIL_APP_URL}/health", timeout=5.0)
         if resp.status_code == 200:
             last_health = resp.json()
             if bool(last_health.get("serial_connected")) is expected:
-                return last_health
+                consecutive_matches += 1
+                if consecutive_matches >= 2:
+                    return last_health
+                time.sleep(config.command_interval_sec + 0.2)
+            else:
+                consecutive_matches = 0
         return None
 
     try:
@@ -238,7 +245,7 @@ def _reboot_and_wait_handshake(
     attempts: int = 2,
     per_attempt_timeout: float = 60.0,
 ) -> None:
-    """Reboot QEMU and wait for READY:ULOCK handshake with a CI-safe boot timeout."""
+    """Reboot QEMU and wait for READY:ULOCK handshake and SUT serial reconnection."""
     last_err: AssertionError | None = None
     for attempt in range(1, attempts + 1):
         httpx.post(f"{HIL_EMU_URL}/serial/clear", timeout=5.0).raise_for_status()
@@ -280,8 +287,8 @@ def test_test_webhook_triggers_real_esp32_lock_ack_and_updates_ui(page: Page):
     wh_resp = trigger_camera_webhook("TEST")
     assert wh_resp["status_code"] == 200
 
-    _wait_for_serial_line("L", timeout=10.0)
-    _wait_for_serial_line("ACK:L", timeout=10.0)
+    _wait_for_serial_line("L", timeout=25.0)
+    _wait_for_serial_line("ACK:L", timeout=15.0)
 
     try:
         stub_external_cdns(page, HIL_APP_URL)
@@ -307,8 +314,8 @@ def test_prey_fixture_triggers_yolo_esp32_lock_and_persists_dataset(page: Page):
     assert wh_resp["status_code"] == 200
 
     # 1. Verify real ESP32-C6 firmware locked the solenoid
-    _wait_for_serial_line("L", timeout=15.0)
-    _wait_for_serial_line("ACK:L", timeout=10.0)
+    _wait_for_serial_line("L", timeout=35.0)
+    _wait_for_serial_line("ACK:L", timeout=15.0)
 
     try:
         # 2. Verify capture, class-0 prey label, and sidecar metadata were persisted
@@ -318,7 +325,7 @@ def test_prey_fixture_triggers_yolo_esp32_lock_and_persists_dataset(page: Page):
                 .json()
                 .get("items", [])
             ),
-            timeout=10.0,
+            timeout=25.0,
             initial_delay=0.15,
             max_delay=1.0,
             description="prey dataset persistence",

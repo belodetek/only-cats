@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 # pylint: disable=import-error
 import httpx
+import numpy as np
 from fastapi import FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -140,6 +141,39 @@ class VersionedStaticFiles(StaticFiles):
         return response
 
 
+def _load_and_warmup_models(state: AppState) -> None:
+    """Load Stage 2 prey and optional Stage 1 cat-gate models and trigger OpenVINO compile."""
+    warmup_full = np.zeros((720, 1280, 3), dtype=np.uint8)
+    warmup_gate = np.zeros((480, 640, 3), dtype=np.uint8)
+
+    if os.path.exists(config.model_weights_path):
+        state.model = YOLO(config.model_weights_path, task="detect")
+        state.model.predict(source=warmup_full, verbose=False)
+        state.model_metadata = load_model_metadata(config.model_weights_path)
+        if state.model_metadata:
+            logger.info(
+                "Loaded custom weights (stage 2) from %s (date=%s, version=%s, task=%s, imgsz=%s)",
+                config.model_weights_path,
+                state.model_metadata.get("date", "unknown"),
+                state.model_metadata.get("version", "unknown"),
+                state.model_metadata.get("task", "unknown"),
+                state.model_metadata.get("imgsz", "unknown"),
+            )
+        else:
+            logger.info("Loaded custom weights from %s", config.model_weights_path)
+    else:
+        logger.error(
+            "Weights file missing at %s! Check path.", config.model_weights_path
+        )
+
+    if os.path.exists(config.cat_model_weights_path):
+        state.cat_model = YOLO(config.cat_model_weights_path, task="detect")
+        state.cat_model.predict(source=warmup_gate, verbose=False)
+        logger.info(
+            "Loaded cat gate weights (stage 1) from %s", config.cat_model_weights_path
+        )
+
+
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI):
     """Context manager handling service startup and shutdown events."""
@@ -170,24 +204,7 @@ async def lifespan(app_instance: FastAPI):
     state.controller.connect()
     state.controller.start_worker()
 
-    if os.path.exists(config.model_weights_path):
-        state.model = YOLO(config.model_weights_path)
-        state.model_metadata = load_model_metadata(config.model_weights_path)
-        if state.model_metadata:
-            logger.info(
-                "Loaded custom weights from %s (date=%s, version=%s, task=%s, imgsz=%s)",
-                config.model_weights_path,
-                state.model_metadata.get("date", "unknown"),
-                state.model_metadata.get("version", "unknown"),
-                state.model_metadata.get("task", "unknown"),
-                state.model_metadata.get("imgsz", "unknown"),
-            )
-        else:
-            logger.info("Loaded custom weights from %s", config.model_weights_path)
-    else:
-        logger.error(
-            "Weights file missing at %s! Check path.", config.model_weights_path
-        )
+    _load_and_warmup_models(state)
 
     # Camera snapshots come from a self-signed LAN device, so this client skips
     # TLS verification. The dispenser sends BasicAuth credentials and can be a
