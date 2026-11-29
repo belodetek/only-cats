@@ -26,6 +26,7 @@ class LockoutState:
     pending_dispense: bool = False
     admin_override: Optional[str] = None  # None | "locked" | "unlocked"
     on_expired: Optional[Callable[[], None]] = None
+    is_locked: bool = False
 
 
 class ESP32SerialController:
@@ -147,34 +148,41 @@ class ESP32SerialController:
     def admin_auto(self) -> None:
         """Clear manual admin override and return to automatic YOLO prey lockout mode."""
         with self.lock:
-            was_locked = self.state.admin_override == "locked"
+            was_locked = self.state.is_locked
             self.state.admin_override = None
             self.state.until = 0.0
             self.state.pending_dispense = False
-            self.state.on_expired = None
+            self.state.is_locked = False
             if was_locked:
                 self._write_locked(b"U")
+                METRICS.record_unlock(source="admin_auto")
         logger.info("Admin override cleared: returned to automatic mode.")
 
     def admin_lock(self) -> None:
         """Force the lock closed persistently until /unlock or power cycle."""
         with self.lock:
+            was_locked = self.state.is_locked
             self.state.admin_override = "locked"
             self.state.until = 0.0
             self.state.pending_dispense = False
+            self.state.is_locked = True
             self._write_locked(b"L")
             logger.warning(">>> ADMIN OVERRIDE: Door forced LOCKED.")
-        METRICS.record_lock(source="admin")
+            if not was_locked:
+                METRICS.record_lock(source="admin")
 
     def admin_unlock(self) -> None:
         """Force the lock open persistently until /lock or power cycle."""
         with self.lock:
+            was_locked = self.state.is_locked
             self.state.admin_override = "unlocked"
             self.state.until = 0.0
             self.state.pending_dispense = False
+            self.state.is_locked = False
             self._write_locked(b"U")
             logger.warning(">>> ADMIN OVERRIDE: Door forced UNLOCKED.")
-        METRICS.record_unlock(source="admin")
+            if was_locked:
+                METRICS.record_unlock(source="admin")
 
     def start_worker(self) -> None:
         """Spawn the background thread that manages reconnection and lock keepalives."""
@@ -225,10 +233,14 @@ class ESP32SerialController:
                 elif now < self.state.until:
                     if self._write_locked(b"L"):
                         logger.debug("Lock keepalive sent: 'L'")
-                elif self.state.pending_dispense:
+                elif self.state.is_locked:
+                    was_dispensing = self.state.pending_dispense
+                    self.state.is_locked = False
                     self.state.pending_dispense = False
-                    should_dispense = True
-                    METRICS.record_unlock(source="expiry")
+                    should_dispense = was_dispensing
+                    METRICS.record_unlock(
+                        source="expiry" if was_dispensing else "prelock_expiry"
+                    )
                 else:
                     try:
                         self._drain_acks_locked()
@@ -262,6 +274,8 @@ class ESP32SerialController:
                 )
                 return False
 
+            was_locked = self.state.is_locked
+            self.state.is_locked = True
             new_target = time.time() + effective_duration
             self.state.until = max(self.state.until, new_target)
             if dispense_on_expire:
@@ -272,7 +286,8 @@ class ESP32SerialController:
                 effective_duration,
                 time.strftime("%H:%M:%S", time.localtime(self.state.until)),
             )
-            METRICS.record_lock(source="prey_detection")
+            if not was_locked:
+                METRICS.record_lock(source="prey_detection")
             return True
 
     def close(self) -> None:
