@@ -1,4 +1,14 @@
 - commits:
+    - subject: "patch: Correct metrics"
+      hash: 668d4cdb1449fcbba4ca778c3b04856bd8c0e24c
+      body: ""
+      footer: {}
+      author: Anton Belodedenko
+      nested: []
+  version: 0.1.37
+  title: ""
+  date: 2026-11-30T00:23:14.488Z
+- commits:
     - subject: "patch: Pin product-os/flowzone action to ea03285"
       hash: 19874421143ee0e299c3b2aeeb70315f4d1830b6
       body: Update product-os/flowzone
