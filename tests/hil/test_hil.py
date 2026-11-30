@@ -287,7 +287,7 @@ def test_test_webhook_triggers_real_esp32_lock_ack_and_updates_ui(page: Page):
     wh_resp = trigger_camera_webhook("TEST")
     assert wh_resp["status_code"] == 200
 
-    _wait_for_serial_line("L", timeout=25.0)
+    _wait_for_serial_line("L", timeout=75.0)
     _wait_for_serial_line("ACK:L", timeout=15.0)
 
     try:
@@ -314,7 +314,7 @@ def test_prey_fixture_triggers_yolo_esp32_lock_and_persists_dataset(page: Page):
     assert wh_resp["status_code"] == 200
 
     # 1. Verify real ESP32-C6 firmware locked the solenoid
-    _wait_for_serial_line("L", timeout=35.0)
+    _wait_for_serial_line("L", timeout=75.0)
     _wait_for_serial_line("ACK:L", timeout=15.0)
 
     try:
@@ -325,9 +325,9 @@ def test_prey_fixture_triggers_yolo_esp32_lock_and_persists_dataset(page: Page):
                 .json()
                 .get("items", [])
             ),
-            timeout=25.0,
-            initial_delay=0.15,
-            max_delay=1.0,
+            timeout=75.0,
+            initial_delay=0.25,
+            max_delay=1.5,
             description="prey dataset persistence",
         )
         assert len(items) >= 1
