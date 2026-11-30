@@ -36,27 +36,25 @@
 > [scp-uuid] in your own training images, generate draft labels, verify and fine tune the
   base model
 
-    cd tune
+    pushd tune
 
-    # scp in your own training images from live runtime
-    scp-uuid -r {{uuid}}.balena:/mnt/data/docker/volumes/{{volume-id}}_resin-data/_data/images tune/
+    # scp in your own training images from live runtime (beware overwriting manually generated labels)
+    scp-uuid -r {{uuid}}.balena:/mnt/data/docker/volumes/{{volume-id}}_resin-data/_data/{images,labels} tune/
 
-    # beware overwriting manually generated labels
-    scp-uuid -r {{uuid}}.balena:/mnt/data/docker/volumes/{{volume-id}}_resin-data/_data/labels tune/
+    # .. or better, download /dataset export from the Web UI and unpack to tune/
 
-    # .. or download dataset export from the Web UI and unpack to tune/
 
     # generate draft labels (prey coordinates in image) or manually edit boxes
     python3 predict.py
 
-    # .. and verify
+    # .. and verify box placement
     python3 verify.py
 
     # fine tune the base weights
     python3 tune.py
 
     # .. and test new weights against new training images
-    find verify -name train_*_boxed.* | sed 's/_boxed//g' | sed 's/verify/images/g' \
+    find verify -name *_boxed.* | sed 's/_boxed//g' | sed 's/verify/images/g' \
       | xargs -L1 python3 test.py --image
 
 

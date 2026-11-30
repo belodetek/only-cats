@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run YOLO cascade inference against a single image and report prey match status."""
 
+# pylint: disable=import-error,wrong-import-position
 import argparse
 import sys
 from pathlib import Path
@@ -20,7 +21,6 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 
-# pylint: disable=wrong-import-position,import-error
 import config
 from vision import (CascadeConfig, _locate_cat_crops, compute_sharpness,
                     run_cascade_inference)
@@ -72,6 +72,7 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# pylint: disable=too-many-locals
 def main() -> int:
     """Load models, evaluate single image via cascade, print summary, and return exit status."""
     args = parse_args()
