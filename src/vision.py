@@ -37,6 +37,9 @@ class CascadeConfig:
     cat_model: YOLO | None = None
     cat_conf: float = 0.20
     pad_ratio: float = 0.20
+    min_crop_px: int = 160
+    crop_conf_boost: float = 0.08
+    agreement_boost: float = 0.05
 
 
 def load_model_metadata(weights_path: str | Path) -> dict[str, Any]:
@@ -106,10 +109,23 @@ def _box_to_fused(
     )
 
 
+def _resolve_frame_wh(
+    res: Any, full_wh: tuple[int, int] | None
+) -> tuple[int, int] | None:
+    """Determine (width, height) from explicit full_wh or Ultralytics Results.orig_shape."""
+    if full_wh is not None:
+        return full_wh if full_wh[0] > 0 and full_wh[1] > 0 else None
+    orig_shape = getattr(res, "orig_shape", None)
+    if orig_shape and len(orig_shape) >= 2 and orig_shape[1] > 0 and orig_shape[0] > 0:
+        return (int(orig_shape[1]), int(orig_shape[0]))
+    return None
+
+
 def _extract_detections(
     results: Any,
     offset_xy: tuple[int, int] = (0, 0),
     full_wh: tuple[int, int] | None = None,
+    min_conf: float = 0.0,
 ) -> list[FusedDetection]:
     """Convert Ultralytics Results into full-frame normalized FusedDetection items."""
     detections: list[FusedDetection] = []
@@ -117,10 +133,8 @@ def _extract_detections(
         boxes = getattr(res, "boxes", None)
         if boxes is None or len(boxes) == 0:
             continue
-        frame_wh = (
-            full_wh if full_wh is not None else (res.orig_shape[1], res.orig_shape[0])
-        )
-        if frame_wh[0] <= 0 or frame_wh[1] <= 0:
+        frame_wh = _resolve_frame_wh(res, full_wh)
+        if frame_wh is None:
             continue
         triples = zip(
             boxes.xyxy.cpu().numpy(),
@@ -128,7 +142,10 @@ def _extract_detections(
             boxes.cls.cpu().numpy().astype(int),
         )
         for xyxy, score, cls_id in triples:
-            det = _box_to_fused(xyxy, float(score), int(cls_id), offset_xy, frame_wh)
+            fscore = float(score)
+            if fscore < min_conf:
+                continue
+            det = _box_to_fused(xyxy, fscore, int(cls_id), offset_xy, frame_wh)
             if det is not None:
                 detections.append(det)
     return detections
@@ -148,30 +165,74 @@ def _boxes_iou(box_a: FusedDetection, box_b: FusedDetection) -> float:
     return (inter / union) if union > 0.0 else 0.0
 
 
+def _with_confidence(det: FusedDetection, confidence: float) -> FusedDetection:
+    """Return a copy of det with a clamped confidence score."""
+    return FusedDetection(
+        cls=det.cls,
+        confidence=min(1.0, max(0.0, confidence)),
+        x=det.x,
+        y=det.y,
+        w=det.w,
+        h=det.h,
+    )
+
+
 def _deduplicate_detections(
-    detections: list[FusedDetection], iou_threshold: float = 0.5
+    detections: list[FusedDetection],
+    iou_threshold: float = 0.45,
+    agreement_boost: float = 0.0,
 ) -> list[FusedDetection]:
-    """Suppress duplicate boxes of the same class when two padded cat crops overlap."""
+    """Suppress duplicate same-class boxes and optionally boost cross-pass agreement."""
     kept: list[FusedDetection] = []
     for cand in sorted(detections, key=lambda d: d.confidence, reverse=True):
-        if not any(
-            prev.cls == cand.cls and _boxes_iou(prev, cand) >= iou_threshold
-            for prev in kept
-        ):
+        matched_idx = next(
+            (
+                idx
+                for idx, prev in enumerate(kept)
+                if prev.cls == cand.cls and _boxes_iou(prev, cand) >= iou_threshold
+            ),
+            None,
+        )
+        if matched_idx is None:
             kept.append(cand)
+        elif agreement_boost > 0.0:
+            prev = kept[matched_idx]
+            best_conf = max(prev.confidence, cand.confidence) + agreement_boost
+            kept[matched_idx] = _with_confidence(prev, best_conf)
     return kept
 
 
+def _expand_axis_to_min(
+    start: int, end: int, min_span: int, bound: int
+) -> tuple[int, int]:
+    """Expand a 1D interval [start, end) to at least min_span within [0, bound]."""
+    span = min(bound, min_span)
+    if end - start >= span:
+        return start, end
+    new_start = max(0, min(bound - span, ((start + end) // 2) - (span // 2)))
+    return new_start, new_start + span
+
+
 def _pad_crop_box(
-    xyxy: Any, pad_ratio: float, full_wh: tuple[int, int]
+    xyxy: Any,
+    pad_ratio: float,
+    full_wh: tuple[int, int],
+    min_crop_px: int = 160,
 ) -> tuple[int, int, int, int] | None:
-    """Expand a pixel xyxy box by pad_ratio and clamp to full_wh bounds."""
+    """Expand a pixel xyxy box by pad_ratio, enforce min_crop_px, and clamp to frame."""
     full_w, full_h = full_wh
-    x1, y1, x2, y2 = xyxy
-    pad_x = (x2 - x1) * pad_ratio
-    pad_y = (y2 - y1) * pad_ratio
-    cx1, cy1 = max(0, int(x1 - pad_x)), max(0, int(y1 - pad_y))
-    cx2, cy2 = min(full_w, int(x2 + pad_x)), min(full_h, int(y2 + pad_y))
+    cx1, cx2 = _expand_axis_to_min(
+        max(0, int(xyxy[0] - (xyxy[2] - xyxy[0]) * pad_ratio)),
+        min(full_w, int(xyxy[2] + (xyxy[2] - xyxy[0]) * pad_ratio)),
+        min_crop_px,
+        full_w,
+    )
+    cy1, cy2 = _expand_axis_to_min(
+        max(0, int(xyxy[1] - (xyxy[3] - xyxy[1]) * pad_ratio)),
+        min(full_h, int(xyxy[3] + (xyxy[3] - xyxy[1]) * pad_ratio)),
+        min_crop_px,
+        full_h,
+    )
     return (cx1, cy1, cx2, cy2) if cx2 > cx1 and cy2 > cy1 else None
 
 
@@ -194,8 +255,10 @@ def _locate_cat_crops(
         if boxes is None or len(boxes) == 0:
             continue
         for xyxy in boxes.xyxy.cpu().numpy():
-            crop = _pad_crop_box(xyxy, cascade.pad_ratio, full_wh)
-            if crop is not None:
+            crop = _pad_crop_box(
+                xyxy, cascade.pad_ratio, full_wh, min_crop_px=cascade.min_crop_px
+            )
+            if crop is not None and crop not in crops:
                 crops.append(crop)
     return crops
 
@@ -211,19 +274,28 @@ def run_cascade_inference(
     if img is None:
         return None, []
 
+    cfg = cascade or CascadeConfig()
     full_wh = (img.shape[1], img.shape[0])
     full_results = prey_model.predict(source=img, conf=conf, verbose=False)
-    merged = _extract_detections(full_results, full_wh=full_wh)
+    merged = _extract_detections(full_results, full_wh=full_wh, min_conf=conf)
 
-    for cx1, cy1, cx2, cy2 in _locate_cat_crops(img, cascade or CascadeConfig()):
+    crop_min_conf = min(0.95, conf + max(0.0, cfg.crop_conf_boost))
+    for cx1, cy1, cx2, cy2 in _locate_cat_crops(img, cfg):
         crop_results = prey_model.predict(
-            source=img[cy1:cy2, cx1:cx2], conf=conf, verbose=False
+            source=img[cy1:cy2, cx1:cx2], conf=crop_min_conf, verbose=False
         )
         merged.extend(
-            _extract_detections(crop_results, offset_xy=(cx1, cy1), full_wh=full_wh)
+            _extract_detections(
+                crop_results,
+                offset_xy=(cx1, cy1),
+                full_wh=full_wh,
+                min_conf=crop_min_conf,
+            )
         )
 
-    return img, _deduplicate_detections(merged)
+    return img, _deduplicate_detections(
+        merged, agreement_boost=max(0.0, cfg.agreement_boost)
+    )
 
 
 def run_inference(model: YOLO, img_array: np.ndarray, conf: float):

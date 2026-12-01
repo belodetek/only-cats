@@ -9,7 +9,7 @@
 	pip install --upgrade pip
 	pip install -r requirements.txt
 
-	# https://universe.roboflow.com/flappie/prey-detection
+	# e.g. https://universe.roboflow.com/flappie/prey-detection
 	unzip -q Prey-detection.v1i.yolov11.zip -d prey_dataset
 	# training
 	# ├── prey_dataset
@@ -25,12 +25,11 @@
 	# │   └── valid
 	# │       ├── images
 	# │       └── labels
-	# ├── prey_data.yaml
 	# └── train.py
 
-	cp prey_data.yaml prey_dataset/data.yaml
+	# update data.yaml (e.g. nc: 1, names: ['prey'])
 
-	python train.py
+	python3 train.py
 
 ## tuning
 > [scp-uuid] in your own training images, generate draft labels, verify and fine tune the

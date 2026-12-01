@@ -1,3 +1,9 @@
 *.zip
 prey_dataset/
-yolo11n.pt
+yolo*.pt
+runs/*
+!runs/**/
+runs/**/yolo*/*
+!runs/**/yolo*/**/
+!runs/**/weights/
+!runs/**/weights/**
