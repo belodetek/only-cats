@@ -1,4 +1,14 @@
 - commits:
+    - subject: "patch: Improve detection (s1/s2) and re-train"
+      hash: 98da187e9ccc019fc160ed32321521bb13a4ee6f
+      body: ""
+      footer: {}
+      author: Anton Belodedenko
+      nested: []
+  version: 0.2.2
+  title: ""
+  date: 2026-12-02T03:49:19.213Z
+- commits:
     - subject: "patch: (re)Train model (stage 2 crops)"
       hash: a0563e2da9757368cdbc98f1124207d5d3a4ad55
       body: ""
