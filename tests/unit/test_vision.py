@@ -215,7 +215,9 @@ def test_cascade_inference_deduplicates_overlapping_cat_crops():
         ],
     ]
 
-    cascade = vision.CascadeConfig(cat_model=cat_model, pad_ratio=0.20)
+    cascade = vision.CascadeConfig(
+        cat_model=cat_model, pad_ratio=0.20, agreement_boost=0.0
+    )
     _, detections = vision.run_cascade_inference(
         prey_model, img_array, conf=0.5, cascade=cascade
     )

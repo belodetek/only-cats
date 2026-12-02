@@ -48,6 +48,7 @@ RUN pip install --no-cache-dir --no-index --no-deps --find-links=/wheels /wheels
 COPY balena.yml ./
 COPY src/ ./src/
 COPY static/ ./static/
+COPY training/s1/ ./weights/
 COPY training/runs/latest/weights/ ./weights/
 COPY firmware/bin/firmware_sketch.ino.bin ./flash/
 

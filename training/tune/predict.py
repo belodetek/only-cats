@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Pre-populate YOLO .txt files for new images using weights/best.pt at low confidence."""
 
 from pathlib import Path

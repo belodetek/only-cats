@@ -80,27 +80,32 @@ class _CascadeResult:  # pylint: disable=too-few-public-methods
     boxes: _CascadeBoxes
 
 
-@dataclass
-class _CascadeResult:
-    """Lightweight Ultralytics Results-compatible container for fused cascade detections."""
-
-    boxes: _CascadeBoxes
-
-
 def _extract_detections(
     model: Any, top_result: Any
 ) -> tuple[list[str], list[tuple[str, float]]]:
     """Extract class names and (class, confidence) pairs from the top YOLO result."""
-    if top_result is None or len(top_result.boxes) == 0:
+    if top_result is None or getattr(top_result, "boxes", None) is None:
         return [], []
-    detected_classes = [model.names[int(cls_id)] for cls_id in top_result.boxes.cls]
+    if len(top_result.boxes) == 0:
+        return [], []
+    names = getattr(model, "names", {}) or {}
+    detected_classes = [
+        (
+            names.get(int(cls_id), str(int(cls_id)))
+            if isinstance(names, dict)
+            else names[int(cls_id)]
+        )
+        for cls_id in top_result.boxes.cls
+    ]
     confidences = [float(conf) for conf in top_result.boxes.conf]
     return detected_classes, list(zip(detected_classes, confidences))
 
 
 def _yolo_boxes_from_result(top_result: Any) -> list[dataset.YoloBox]:
     """Convert Ultralytics YOLO result boxes into validated YoloBox models."""
-    if top_result is None or top_result.boxes is None or len(top_result.boxes) == 0:
+    if top_result is None or getattr(top_result, "boxes", None) is None:
+        return []
+    if len(top_result.boxes) == 0:
         return []
 
     boxes_xywhn = top_result.boxes.xywhn.cpu().numpy()
