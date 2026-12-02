@@ -830,7 +830,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
 	function syncSvgToImage() {
 		if (!triageSvg || !triageImg) {
-			return;
+			return null;
 		}
 		if (
 			!triageModal ||
@@ -840,12 +840,12 @@ document.addEventListener("DOMContentLoaded", () => {
 			!triageImg.naturalWidth
 		) {
 			triageSvg.classList.add("hidden");
-			return;
+			return null;
 		}
 		const rect = triageImg.getBoundingClientRect();
 		if (!rect.width || !rect.height) {
 			triageSvg.classList.add("hidden");
-			return;
+			return null;
 		}
 		triageSvg.classList.remove("hidden");
 		triageSvg.style.position = "fixed";
@@ -853,6 +853,8 @@ document.addEventListener("DOMContentLoaded", () => {
 		triageSvg.style.left = `${rect.left}px`;
 		triageSvg.style.width = `${rect.width}px`;
 		triageSvg.style.height = `${rect.height}px`;
+		triageSvg.setAttribute("viewBox", `0 0 ${rect.width} ${rect.height}`);
+		return rect;
 	}
 
 	function clientToNorm(clientX, clientY) {
@@ -1043,10 +1045,20 @@ document.addEventListener("DOMContentLoaded", () => {
 		if (!triageSvg) {
 			return;
 		}
+		const rect = syncSvgToImage();
 		const list = boxes || [];
 		if (datasetState.selectedBoxIndex >= list.length) {
 			datasetState.selectedBoxIndex = Math.max(0, list.length - 1);
 		}
+		if (!rect) {
+			triageSvg.innerHTML = "";
+			updateTriageSubtitle();
+			return;
+		}
+
+		const pxW = rect.width;
+		const pxH = rect.height;
+
 		triageSvg.innerHTML = list
 			.map((box, idx) => {
 				const isPrey = box.cls === 0;
@@ -1058,10 +1070,14 @@ document.addEventListener("DOMContentLoaded", () => {
 						? "rgba(244, 63, 94, 0.16)"
 						: "rgba(56, 189, 248, 0.16)"
 					: "transparent";
-				const { x1, y1, x2, y2 } = yoloToCorners(box);
-				const w = x2 - x1;
-				const h = y2 - y1;
-				const strokeW = isSelected ? "3" : "2";
+				const norm = yoloToCorners(box);
+				const x1 = norm.x1 * pxW;
+				const y1 = norm.y1 * pxH;
+				const x2 = norm.x2 * pxW;
+				const y2 = norm.y2 * pxH;
+				const w = Math.max(1, x2 - x1);
+				const h = Math.max(1, y2 - y1);
+				const strokeW = isSelected ? "2.5" : "2";
 				const cursorClass = datasetState.editMode ? "cursor-move" : "";
 
 				let handles = "";
@@ -1076,8 +1092,8 @@ document.addEventListener("DOMContentLoaded", () => {
 						.map(
 							([corner, cx, cy, cursor]) => `
               <g data-handle="${corner}" data-box-idx="${idx}" class="${cursor}">
-                <circle cx="${cx}" cy="${cy}" r="0.055" fill="transparent" />
-                <circle cx="${cx}" cy="${cy}" r="0.018" fill="${stroke}" stroke="#020617" stroke-width="1.5" vector-effect="non-scaling-stroke" />
+                <circle cx="${cx}" cy="${cy}" r="18" fill="transparent" />
+                <circle cx="${cx}" cy="${cy}" r="6" fill="${stroke}" stroke="#020617" stroke-width="1.5" />
               </g>`,
 						)
 						.join("");
@@ -1094,14 +1110,12 @@ document.addEventListener("DOMContentLoaded", () => {
               fill="${fill}"
               stroke="${stroke}"
               stroke-width="${strokeW}"
-              vector-effect="non-scaling-stroke"
               class="${cursorClass}"
             />
             ${handles}
           </g>`;
 			})
 			.join("");
-		syncSvgToImage();
 		updateTriageSubtitle();
 	}
 
@@ -1140,7 +1154,19 @@ document.addEventListener("DOMContentLoaded", () => {
 		const item = datasetState.items[datasetState.activeIndex];
 		if (item) {
 			renderSvgBoxes(item.boxes);
+		} else {
+			syncSvgToImage();
 		}
+	}
+
+	function closeTriageModal() {
+		setBoxEditMode(false);
+		setTriageImageLoading(false);
+		if (triageModal) {
+			triageModal.classList.add("hidden");
+		}
+		datasetState.activeIndex = -1;
+		syncSvgToImage();
 	}
 
 	function openTriageAt(index, force = false) {
@@ -1151,10 +1177,7 @@ document.addEventListener("DOMContentLoaded", () => {
 			return;
 		}
 		if (index < 0 || index >= datasetState.items.length) {
-			setTriageImageLoading(false);
-			triageModal.classList.add("hidden");
-			datasetState.activeIndex = -1;
-			datasetState.drag = null;
+			closeTriageModal();
 			return;
 		}
 		datasetState.activeIndex = index;
@@ -1172,6 +1195,7 @@ document.addEventListener("DOMContentLoaded", () => {
 			const targetUrl = new URL(item.image_url, window.location.origin).href;
 			if (triageImg.src === targetUrl && triageImg.complete) {
 				setTriageImageLoading(false);
+				renderSvgBoxes(item.boxes);
 			} else {
 				setTriageImageLoading(true);
 				triageImg.src = item.image_url;
@@ -1617,19 +1641,32 @@ document.addEventListener("DOMContentLoaded", () => {
 				const item = datasetState.items[datasetState.activeIndex];
 				if (item) {
 					renderSvgBoxes(item.boxes);
+				} else {
+					syncSvgToImage();
 				}
 			});
-			triageImg.addEventListener("error", () => setTriageImageLoading(false));
+			triageImg.addEventListener("error", () => {
+				setTriageImageLoading(false);
+				syncSvgToImage();
+			});
 		}
 
-		window.addEventListener("resize", () => {
+		function handleTriageViewportChange() {
 			if (!triageModal || triageModal.classList.contains("hidden")) {
+				syncSvgToImage();
 				return;
 			}
 			const item = datasetState.items[datasetState.activeIndex];
 			if (item) {
 				renderSvgBoxes(item.boxes);
+			} else {
+				syncSvgToImage();
 			}
+		}
+
+		window.addEventListener("resize", handleTriageViewportChange);
+		window.addEventListener("scroll", handleTriageViewportChange, {
+			passive: true,
 		});
 
 		btnDataset.addEventListener("click", () => loadDataset(true));
@@ -1833,12 +1870,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
 		const btnCloseTriage = document.getElementById("btn-close-triage");
 		if (btnCloseTriage && triageModal) {
-			btnCloseTriage.addEventListener("click", () => {
-				setBoxEditMode(false);
-				setTriageImageLoading(false);
-				triageModal.classList.add("hidden");
-				datasetState.activeIndex = -1;
-			});
+			btnCloseTriage.addEventListener("click", closeTriageModal);
 		}
 		if (btnTriagePrev) {
 			btnTriagePrev.addEventListener("click", () =>
@@ -1916,10 +1948,7 @@ document.addEventListener("DOMContentLoaded", () => {
 				return;
 			}
 			if (triageModal && !triageModal.classList.contains("hidden")) {
-				setBoxEditMode(false);
-				setTriageImageLoading(false);
-				triageModal.classList.add("hidden");
-				datasetState.activeIndex = -1;
+				closeTriageModal();
 				return;
 			}
 		}
