@@ -1,4 +1,14 @@
 - commits:
+    - subject: "patch: Dataset editor fixes"
+      hash: 83696284b82171c87c646db19024289a257090ea
+      body: ""
+      footer: {}
+      author: Anton Belodedenko
+      nested: []
+  version: 0.2.4
+  title: ""
+  date: 2026-12-02T16:53:25.052Z
+- commits:
     - subject: "patch: UI SVG fixes"
       hash: 8c5af4298c7a414088ab0e6bdaceed7cd1b0c9d7
       body: ""
