@@ -828,9 +828,36 @@ document.addEventListener("DOMContentLoaded", () => {
 		};
 	}
 
-	function clientToNorm(clientX, clientY) {
-		const rect = triageSvg.getBoundingClientRect();
+	function syncSvgToImage() {
+		if (!triageSvg || !triageImg) {
+			return;
+		}
+		if (
+			!triageModal ||
+			triageModal.classList.contains("hidden") ||
+			!triageImg.src ||
+			!triageImg.complete ||
+			!triageImg.naturalWidth
+		) {
+			triageSvg.classList.add("hidden");
+			return;
+		}
+		const rect = triageImg.getBoundingClientRect();
 		if (!rect.width || !rect.height) {
+			triageSvg.classList.add("hidden");
+			return;
+		}
+		triageSvg.classList.remove("hidden");
+		triageSvg.style.position = "fixed";
+		triageSvg.style.top = `${rect.top}px`;
+		triageSvg.style.left = `${rect.left}px`;
+		triageSvg.style.width = `${rect.width}px`;
+		triageSvg.style.height = `${rect.height}px`;
+	}
+
+	function clientToNorm(clientX, clientY) {
+		const rect = (triageImg || triageSvg)?.getBoundingClientRect();
+		if (!rect || !rect.width || !rect.height) {
 			return { x: 0, y: 0 };
 		}
 		return {
@@ -1074,6 +1101,7 @@ document.addEventListener("DOMContentLoaded", () => {
           </g>`;
 			})
 			.join("");
+		syncSvgToImage();
 		updateTriageSubtitle();
 	}
 
@@ -1584,9 +1612,25 @@ document.addEventListener("DOMContentLoaded", () => {
 		}
 
 		if (triageImg) {
-			triageImg.addEventListener("load", () => setTriageImageLoading(false));
+			triageImg.addEventListener("load", () => {
+				setTriageImageLoading(false);
+				const item = datasetState.items[datasetState.activeIndex];
+				if (item) {
+					renderSvgBoxes(item.boxes);
+				}
+			});
 			triageImg.addEventListener("error", () => setTriageImageLoading(false));
 		}
+
+		window.addEventListener("resize", () => {
+			if (!triageModal || triageModal.classList.contains("hidden")) {
+				return;
+			}
+			const item = datasetState.items[datasetState.activeIndex];
+			if (item) {
+				renderSvgBoxes(item.boxes);
+			}
+		});
 
 		btnDataset.addEventListener("click", () => loadDataset(true));
 		if (btnCloseDataset) {
