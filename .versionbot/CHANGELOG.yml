@@ -1,4 +1,14 @@
 - commits:
+    - subject: "patch: UI SVG fixes"
+      hash: 8c5af4298c7a414088ab0e6bdaceed7cd1b0c9d7
+      body: ""
+      footer: {}
+      author: Anton Belodedenko
+      nested: []
+  version: 0.2.3
+  title: ""
+  date: 2026-12-02T15:32:44.875Z
+- commits:
     - subject: "patch: Improve detection (s1/s2) and re-train"
       hash: 98da187e9ccc019fc160ed32321521bb13a4ee6f
       body: ""
