@@ -1,4 +1,4 @@
-path: /Users/anton/dev/__personal__/carate/only-cats/training/tune
+path: .
 train: images
 val: images
 names:
