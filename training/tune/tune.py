@@ -16,7 +16,7 @@ from ultralytics import YOLO
 
 # pylint: enable=import-error
 
-DEFAULT_BASE_WEIGHTS = Path("../runs/detect/prey_runs/yolo11_prey/weights/best.pt")
+DEFAULT_BASE_WEIGHTS = Path("../runs/detect/prey_runs/yolo26s_prey/weights/best.pt")
 DEFAULT_CAT_GATE_WEIGHTS = Path("../s1/yolo26s_int8_openvino_model")
 DEFAULT_DATASET_DIR = Path(".").resolve()
 DEFAULT_PROJECT = "runs/fine_tune"
@@ -104,6 +104,11 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=4,
         help="Batch size for fine-tuning (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--device",
+        default="mps",
+        help="Training device, e.g., mps, cpu, or 0 (default: %(default)s)",
     )
     return parser.parse_args()
 
@@ -389,6 +394,7 @@ def main() -> int:
         epochs=args.epochs,
         imgsz=args.imgsz,
         batch=args.batch,
+        device=args.device,
         rect=False,  # Handles varied snapshot + crop dimensions + mosaic augmentation
         lr0=0.0005,  # Gentle learning rate to preserve existing full-frame features
         lrf=0.01,

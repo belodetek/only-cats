@@ -14,7 +14,7 @@ from ultralytics import YOLO
 
 DEFAULT_DATA_YAML = Path("prey_dataset/data.yaml")
 DEFAULT_PROJECT = "prey_runs"
-DEFAULT_RUN_NAME = "yolo26s_cat_prey"
+DEFAULT_RUN_NAME = "yolo26s_prey"
 DEFAULT_MODEL = "yolo26s.pt"
 
 
