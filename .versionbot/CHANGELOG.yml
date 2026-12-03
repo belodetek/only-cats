@@ -1,4 +1,20 @@
 - commits:
+    - subject: "patch: Facetime button"
+      hash: fee949517bed6045669d2ba4a075066cba2d1b96
+      body: ""
+      footer: {}
+      author: Anton Belodedenko
+      nested: []
+    - subject: "patch: Accept multiple images"
+      hash: 56d5a1d78e19ffe7271af50af66dd9cafe38176b
+      body: ""
+      footer: {}
+      author: Anton Belodedenko
+      nested: []
+  version: 0.2.6
+  title: ""
+  date: 2026-12-03T23:25:04.875Z
+- commits:
     - subject: "patch: Training data"
       hash: e26696b51b0bd67b211dde3a0fdff5df484a3ad4
       body: ""
