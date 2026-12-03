@@ -1,4 +1,14 @@
 - commits:
+    - subject: "patch: Training data"
+      hash: e26696b51b0bd67b211dde3a0fdff5df484a3ad4
+      body: ""
+      footer: {}
+      author: Anton Belodedenko
+      nested: []
+  version: 0.2.5
+  title: ""
+  date: 2026-12-03T20:04:56.963Z
+- commits:
     - subject: "patch: Dataset editor fixes"
       hash: 83696284b82171c87c646db19024289a257090ea
       body: ""
