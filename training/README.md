@@ -54,7 +54,7 @@
 
     # .. and test new weights against new training images
     find verify -name *_boxed.* | sed 's/_boxed//g' | sed 's/verify/images/g' \
-      | xargs -L1 python3 test.py --image
+      | xargs python3 test.py --images
 
 
 [scp-uuid]: https://github.com/pdcastro/ssh-uuid#file-transfer-with-scp
