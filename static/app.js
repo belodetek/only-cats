@@ -20,6 +20,27 @@ document.addEventListener("DOMContentLoaded", () => {
 		});
 	}
 
+	// FaceTime quick-dial client cache (localStorage with in-memory fallback)
+	const FACETIME_CACHE_KEY = "onlycats_facetime_targets_v1";
+	const FACETIME_CACHE_VERSION = 1;
+	const MAX_FACETIME_RECENTS = 6;
+	let memoryFaceTimeCache = {
+		version: FACETIME_CACHE_VERSION,
+		last: null,
+		recents: [],
+	};
+
+	const faceTimeControls = document.getElementById("facetime-controls");
+	const btnFaceTime = document.getElementById("btn-facetime");
+	const btnFaceTimePicker = document.getElementById("btn-facetime-picker");
+	const faceTimeModal = document.getElementById("facetime-modal");
+	const faceTimeNameInput = document.getElementById("facetime-name-input");
+	const faceTimeTargetInput = document.getElementById("facetime-target-input");
+	const faceTimeKindSelect = document.getElementById("facetime-kind-select");
+	const btnSaveFaceTime = document.getElementById("btn-save-facetime");
+	const btnCancelFaceTime = document.getElementById("btn-cancel-facetime");
+	const faceTimeRecentsList = document.getElementById("facetime-recents-list");
+
 	// Telemetry drawer elements
 	const btnDrawer = document.getElementById("btn-drawer");
 	const btnCloseDrawer = document.getElementById("btn-close-drawer");
@@ -72,6 +93,10 @@ document.addEventListener("DOMContentLoaded", () => {
 	const btnRemoveSelectedBox = document.getElementById(
 		"btn-remove-selected-box",
 	);
+	const triageRelabelRow =
+		document.getElementById("btn-label-prey")?.parentElement;
+	const triageNavRow =
+		document.getElementById("btn-triage-prev")?.parentElement;
 
 	const footerMeta = document.getElementById("footer-meta");
 	const footerRepoLink = document.getElementById("footer-repo-link");
@@ -113,6 +138,420 @@ document.addEventListener("DOMContentLoaded", () => {
 	};
 
 	let drawerPollTimer = null;
+
+	function isAppleDevice() {
+		const ua = navigator.userAgent || "";
+		const platform =
+			navigator.userAgentData?.platform || navigator.platform || "";
+		const touchPoints = Number(navigator.maxTouchPoints) || 0;
+
+		if (
+			/Android|Windows|Linux|CrOS/i.test(ua) &&
+			!/iPhone|iPad|iPod/i.test(ua)
+		) {
+			return false;
+		}
+		if (/iPhone|iPad|iPod/i.test(ua) || /iPhone|iPad|iPod/i.test(platform)) {
+			return true;
+		}
+		if (
+			platform === "macOS" ||
+			/Mac/i.test(platform) ||
+			/Macintosh/i.test(ua)
+		) {
+			return true;
+		}
+		return touchPoints > 1 && /Macintosh/i.test(ua);
+	}
+
+	function normalizeFaceTimeTarget(raw) {
+		return String(raw ?? "")
+			.trim()
+			.replace(/\s+/g, "");
+	}
+
+	function sanitizeFaceTimeContact(rawEntry) {
+		if (!rawEntry || typeof rawEntry !== "object") {
+			return null;
+		}
+		const target = normalizeFaceTimeTarget(rawEntry.target);
+		if (!target) {
+			return null;
+		}
+		const kind = rawEntry.kind === "audio" ? "audio" : "video";
+		const name = String(rawEntry.name ?? "").trim() || target;
+		return {
+			name,
+			target,
+			kind,
+			updatedAt: Number(rawEntry.updatedAt) || Date.now(),
+		};
+	}
+
+	function readFaceTimeCache() {
+		try {
+			const raw = window.localStorage.getItem(FACETIME_CACHE_KEY);
+			if (!raw) {
+				return memoryFaceTimeCache;
+			}
+			const parsed = JSON.parse(raw);
+			if (
+				!parsed ||
+				typeof parsed !== "object" ||
+				parsed.version !== FACETIME_CACHE_VERSION
+			) {
+				return memoryFaceTimeCache;
+			}
+			const recents = Array.isArray(parsed.recents)
+				? parsed.recents.map(sanitizeFaceTimeContact).filter(Boolean)
+				: [];
+			const last = sanitizeFaceTimeContact(parsed.last) || recents[0] || null;
+			return {
+				version: FACETIME_CACHE_VERSION,
+				last,
+				recents: recents.slice(0, MAX_FACETIME_RECENTS),
+			};
+		} catch (_err) {
+			return memoryFaceTimeCache;
+		}
+	}
+
+	function writeFaceTimeCache(nextCache) {
+		const normalized = {
+			version: FACETIME_CACHE_VERSION,
+			last: sanitizeFaceTimeContact(nextCache.last),
+			recents: (Array.isArray(nextCache.recents) ? nextCache.recents : [])
+				.map(sanitizeFaceTimeContact)
+				.filter(Boolean)
+				.slice(0, MAX_FACETIME_RECENTS),
+		};
+		memoryFaceTimeCache = normalized;
+		try {
+			window.localStorage.setItem(
+				FACETIME_CACHE_KEY,
+				JSON.stringify(normalized),
+			);
+		} catch (_err) {
+			// Fall back to in-memory cache if storage is unavailable or full
+		}
+		return normalized;
+	}
+
+	function saveFaceTimeContact(name, target, kind = "video") {
+		const entry = sanitizeFaceTimeContact({
+			name,
+			target,
+			kind,
+			updatedAt: Date.now(),
+		});
+		if (!entry) {
+			return null;
+		}
+		const current = readFaceTimeCache();
+		const deduped = [
+			entry,
+			...current.recents.filter(
+				(item) => !(item.target === entry.target && item.kind === entry.kind),
+			),
+		].slice(0, MAX_FACETIME_RECENTS);
+
+		writeFaceTimeCache({
+			version: FACETIME_CACHE_VERSION,
+			last: entry,
+			recents: deduped,
+		});
+		renderFaceTimeButton();
+		return entry;
+	}
+
+	function buildFaceTimeUri(entry) {
+		const clean = sanitizeFaceTimeContact(entry);
+		if (!clean) {
+			return "";
+		}
+		const prefix = clean.kind === "audio" ? "facetime-audio:" : "facetime:";
+		return `${prefix}${encodeURIComponent(clean.target)}`;
+	}
+
+	function launchFaceTimeEntry(entry) {
+		if (!isAppleDevice()) {
+			return;
+		}
+		const saved = saveFaceTimeContact(entry.name, entry.target, entry.kind);
+		if (!saved) {
+			return;
+		}
+		const uri = buildFaceTimeUri(saved);
+		if (!uri) {
+			return;
+		}
+		if (btnFaceTime && btnFaceTime.tagName === "A") {
+			btnFaceTime.setAttribute("href", uri);
+		}
+		window.location.assign(uri);
+	}
+
+	let fallbackPickerBackdrop = null;
+
+	function closeFallbackFaceTimePicker() {
+		if (fallbackPickerBackdrop) {
+			fallbackPickerBackdrop.remove();
+			fallbackPickerBackdrop = null;
+		}
+	}
+
+	function renderRecentsListContainer(container, onSelectEntry) {
+		if (!container) {
+			return;
+		}
+		container.replaceChildren();
+		const cache = readFaceTimeCache();
+		if (!cache.recents.length) {
+			const emptyEl = document.createElement("div");
+			emptyEl.className = "text-xs text-slate-400";
+			emptyEl.textContent = "No recent FaceTime contacts saved yet.";
+			container.appendChild(emptyEl);
+			return;
+		}
+
+		for (const item of cache.recents) {
+			const rowBtn = document.createElement("button");
+			rowBtn.type = "button";
+			rowBtn.className =
+				"w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800/90 border border-slate-800 text-left text-xs cursor-pointer transition-colors";
+
+			const leftDiv = document.createElement("div");
+			leftDiv.className = "min-w-0";
+			const nameSpan = document.createElement("div");
+			nameSpan.className = "font-medium text-slate-100 truncate";
+			nameSpan.textContent = item.name;
+			const targetSpan = document.createElement("div");
+			targetSpan.className = "font-mono text-[11px] text-slate-400 truncate";
+			targetSpan.textContent = `${item.kind === "audio" ? "Audio" : "Video"} · ${item.target}`;
+			leftDiv.append(nameSpan, targetSpan);
+
+			const dialBadge = document.createElement("span");
+			dialBadge.className =
+				"shrink-0 px-2 py-0.5 rounded-lg bg-emerald-950/80 border border-emerald-800/70 text-emerald-300 font-medium";
+			dialBadge.textContent = "Dial";
+
+			rowBtn.append(leftDiv, dialBadge);
+			rowBtn.addEventListener("click", () => {
+				onSelectEntry(item);
+			});
+			container.appendChild(rowBtn);
+		}
+	}
+
+	function openFaceTimePicker() {
+		if (!isAppleDevice()) {
+			return;
+		}
+		const cache = readFaceTimeCache();
+		const seed = cache.last;
+
+		if (
+			faceTimeModal &&
+			faceTimeNameInput &&
+			faceTimeTargetInput &&
+			faceTimeKindSelect
+		) {
+			faceTimeNameInput.value = seed ? seed.name : "";
+			faceTimeTargetInput.value = seed ? seed.target : "";
+			faceTimeKindSelect.value =
+				seed && seed.kind === "audio" ? "audio" : "video";
+			renderRecentsListContainer(faceTimeRecentsList, (entry) => {
+				faceTimeModal.classList.add("hidden");
+				launchFaceTimeEntry(entry);
+			});
+			faceTimeModal.classList.remove("hidden");
+			faceTimeTargetInput.focus();
+			return;
+		}
+
+		closeFallbackFaceTimePicker();
+
+		const backdrop = document.createElement("div");
+		backdrop.id = "facetime-fallback-modal";
+		backdrop.setAttribute("role", "dialog");
+		backdrop.setAttribute("aria-modal", "true");
+		backdrop.className =
+			"fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-[1px] flex items-center justify-center p-4";
+
+		const card = document.createElement("div");
+		card.className =
+			"w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl p-5 flex flex-col gap-3.5";
+
+		const title = document.createElement("h2");
+		title.className = "text-base font-semibold text-slate-100";
+		title.textContent = "FaceTime Quick Dial";
+
+		const recentsBox = document.createElement("div");
+		recentsBox.className = "flex flex-col gap-1.5 max-h-44 overflow-y-auto";
+		renderRecentsListContainer(recentsBox, (entry) => {
+			closeFallbackFaceTimePicker();
+			launchFaceTimeEntry(entry);
+		});
+
+		const nameInput = document.createElement("input");
+		nameInput.type = "text";
+		nameInput.placeholder = "Contact name (optional)";
+		nameInput.value = seed ? seed.name : "";
+		nameInput.className =
+			"w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm text-slate-100 focus:border-sky-500 focus:outline-none";
+
+		const targetInput = document.createElement("input");
+		targetInput.type = "text";
+		targetInput.placeholder = "Apple ID email or phone (+1...)";
+		targetInput.value = seed ? seed.target : "";
+		targetInput.className =
+			"w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm font-mono text-slate-100 focus:border-sky-500 focus:outline-none";
+
+		const kindSelect = document.createElement("select");
+		kindSelect.className =
+			"w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm text-slate-100 focus:border-sky-500 focus:outline-none";
+		for (const [val, label] of [
+			["video", "FaceTime Video"],
+			["audio", "FaceTime Audio"],
+		]) {
+			const opt = document.createElement("option");
+			opt.value = val;
+			opt.textContent = label;
+			kindSelect.appendChild(opt);
+		}
+		kindSelect.value = seed && seed.kind === "audio" ? "audio" : "video";
+
+		const actionsRow = document.createElement("div");
+		actionsRow.className = "flex items-center justify-end gap-2 pt-1";
+
+		const cancelBtn = document.createElement("button");
+		cancelBtn.type = "button";
+		cancelBtn.className =
+			"px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 cursor-pointer";
+		cancelBtn.textContent = "Cancel";
+		cancelBtn.addEventListener("click", closeFallbackFaceTimePicker);
+
+		const dialBtn = document.createElement("button");
+		dialBtn.type = "button";
+		dialBtn.className =
+			"px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white cursor-pointer";
+		dialBtn.textContent = "Save & Call";
+		dialBtn.addEventListener("click", () => {
+			const cleanTarget = normalizeFaceTimeTarget(targetInput.value);
+			if (!cleanTarget) {
+				targetInput.focus();
+				return;
+			}
+			const cleanName = nameInput.value.trim() || cleanTarget;
+			const cleanKind = kindSelect.value === "audio" ? "audio" : "video";
+			closeFallbackFaceTimePicker();
+			launchFaceTimeEntry({
+				name: cleanName,
+				target: cleanTarget,
+				kind: cleanKind,
+			});
+		});
+
+		actionsRow.append(cancelBtn, dialBtn);
+		card.append(
+			title,
+			recentsBox,
+			nameInput,
+			targetInput,
+			kindSelect,
+			actionsRow,
+		);
+		backdrop.appendChild(card);
+		backdrop.addEventListener("click", (ev) => {
+			if (ev.target === backdrop) {
+				closeFallbackFaceTimePicker();
+			}
+		});
+
+		document.body.appendChild(backdrop);
+		fallbackPickerBackdrop = backdrop;
+		targetInput.focus();
+	}
+
+	function renderFaceTimeButton() {
+		const supported = isAppleDevice();
+		if (faceTimeControls) {
+			faceTimeControls.classList.toggle("hidden", !supported);
+		}
+		if (!supported || !btnFaceTime) {
+			return;
+		}
+		const cache = readFaceTimeCache();
+		const last = cache.last;
+		const hintEl = document.getElementById("facetime-target-hint");
+		if (last) {
+			const uri = buildFaceTimeUri(last);
+			if (btnFaceTime.tagName === "A" && uri) {
+				btnFaceTime.setAttribute("href", uri);
+			}
+			if (hintEl) {
+				hintEl.textContent = `${last.name} (${last.target})`;
+			}
+		} else if (hintEl) {
+			hintEl.textContent = "Pick or enter contact";
+		}
+	}
+
+	renderFaceTimeButton();
+
+	if (btnFaceTime && isAppleDevice()) {
+		btnFaceTime.addEventListener("click", (ev) => {
+			const cache = readFaceTimeCache();
+			if (!cache.last) {
+				ev.preventDefault();
+				openFaceTimePicker();
+				return;
+			}
+			if (btnFaceTime.tagName === "A") {
+				ev.preventDefault();
+			}
+			launchFaceTimeEntry(cache.last);
+		});
+	}
+
+	if (btnFaceTimePicker && isAppleDevice()) {
+		btnFaceTimePicker.addEventListener("click", openFaceTimePicker);
+	}
+
+	if (btnCancelFaceTime && faceTimeModal) {
+		btnCancelFaceTime.addEventListener("click", () => {
+			faceTimeModal.classList.add("hidden");
+		});
+	}
+
+	if (faceTimeModal) {
+		faceTimeModal.addEventListener("click", (ev) => {
+			if (ev.target === faceTimeModal) {
+				faceTimeModal.classList.add("hidden");
+			}
+		});
+	}
+
+	if (btnSaveFaceTime && faceTimeTargetInput) {
+		btnSaveFaceTime.addEventListener("click", () => {
+			const cleanTarget = normalizeFaceTimeTarget(faceTimeTargetInput.value);
+			if (!cleanTarget) {
+				faceTimeTargetInput.focus();
+				return;
+			}
+			const cleanName = faceTimeNameInput?.value.trim() || cleanTarget;
+			const cleanKind =
+				faceTimeKindSelect?.value === "audio" ? "audio" : "video";
+			if (faceTimeModal) {
+				faceTimeModal.classList.add("hidden");
+			}
+			launchFaceTimeEntry({
+				name: cleanName,
+				target: cleanTarget,
+				kind: cleanKind,
+			});
+		});
+	}
 
 	function checkUiVersion(serverVersion) {
 		if (
@@ -345,10 +784,6 @@ document.addEventListener("DOMContentLoaded", () => {
 			}
 		}
 
-		// Use native EventSource first (does not block Playwright networkidle and
-		// works natively over HTTP/1.1 & LAN); if an edge proxy (e.g. Balena
-		// *.balena-devices.com HTTP/2 proxy) rejects EventSource before open,
-		// automatically fall back to the streaming fetch() reader.
 		if (typeof EventSource !== "undefined") {
 			const es = new EventSource("/ui/dataset/events", {
 				withCredentials: true,
@@ -868,6 +1303,15 @@ document.addEventListener("DOMContentLoaded", () => {
 		};
 	}
 
+	function setTriageDraggingUi(isDragging) {
+		if (triageRelabelRow) {
+			triageRelabelRow.classList.toggle("hidden", isDragging);
+		}
+		if (triageNavRow) {
+			triageNavRow.classList.toggle("hidden", isDragging);
+		}
+	}
+
 	function setTriageImageLoading(loading) {
 		datasetState.isLoadingImage = Boolean(loading);
 		if (triageLoading) {
@@ -1122,6 +1566,7 @@ document.addEventListener("DOMContentLoaded", () => {
 	function setBoxEditMode(enabled) {
 		datasetState.editMode = Boolean(enabled);
 		datasetState.drag = null;
+		setTriageDraggingUi(false);
 		if (btnToggleBoxEdit) {
 			btnToggleBoxEdit.setAttribute(
 				"aria-pressed",
@@ -1183,6 +1628,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		datasetState.activeIndex = index;
 		datasetState.selectedBoxIndex = 0;
 		datasetState.drag = null;
+		setTriageDraggingUi(false);
 		const item = datasetState.items[index];
 		if (triageTitle) {
 			triageTitle.textContent = item.filename;
@@ -1440,7 +1886,6 @@ document.addEventListener("DOMContentLoaded", () => {
 			BACKOFF_MAX_MS,
 			BACKOFF_BASE_MS * 2 ** backendConnState.attempt,
 		);
-		// Full jitter (50%..100% of exponential cap) prevents thundering-herd retries
 		const delayMs = Math.round(expDelay * (0.5 + Math.random() * 0.5));
 		backendConnState.attempt += 1;
 
@@ -1526,8 +1971,6 @@ document.addEventListener("DOMContentLoaded", () => {
 		}
 	});
 
-	// Poll /ui/config periodically and on tab focus so new deployments surface
-	// #update-banner reliably even behind proxies that buffer SSE streams.
 	setInterval(() => {
 		if (backendConnState.online && document.visibilityState === "visible") {
 			loadUiConfig();
@@ -1705,7 +2148,6 @@ document.addEventListener("DOMContentLoaded", () => {
 		}
 
 		if (triageSvg) {
-			// Interactive SVG pointer gestures (draw new box, move box, resize corners)
 			triageSvg.addEventListener("pointerdown", (ev) => {
 				if (!datasetState.editMode || datasetState.isLoadingImage) {
 					return;
@@ -1734,6 +2176,7 @@ document.addEventListener("DOMContentLoaded", () => {
 						cls: box.cls,
 						moved: false,
 					};
+					setTriageDraggingUi(true);
 					renderSvgBoxes(item.boxes);
 					return;
 				}
@@ -1753,11 +2196,11 @@ document.addEventListener("DOMContentLoaded", () => {
 						origBox: { ...box },
 						moved: false,
 					};
+					setTriageDraggingUi(true);
 					renderSvgBoxes(item.boxes);
 					return;
 				}
 
-				// Dragging empty area starts drawing a new bounding box
 				const newBox = cornersToYolo(
 					datasetState.defaultDrawClass,
 					pt.x,
@@ -1775,6 +2218,7 @@ document.addEventListener("DOMContentLoaded", () => {
 					cls: datasetState.defaultDrawClass,
 					moved: false,
 				};
+				setTriageDraggingUi(true);
 				renderSvgBoxes(item.boxes);
 			});
 
@@ -1842,6 +2286,7 @@ document.addEventListener("DOMContentLoaded", () => {
 					return;
 				}
 				datasetState.drag = null;
+				setTriageDraggingUi(false);
 				if (triageSvg.hasPointerCapture(ev.pointerId)) {
 					triageSvg.releasePointerCapture(ev.pointerId);
 				}
@@ -1849,7 +2294,6 @@ document.addEventListener("DOMContentLoaded", () => {
 				if (!item) {
 					return;
 				}
-				// Discard tiny accidental taps when starting a new box
 				if (drag.type === "draw") {
 					const box = item.boxes[drag.boxIdx];
 					if (!box || box.w < 0.025 || box.h < 0.025) {
@@ -1897,7 +2341,6 @@ document.addEventListener("DOMContentLoaded", () => {
 			btnTriageDelete.addEventListener("click", deleteActiveItem);
 		}
 
-		// Mobile horizontal swipe navigation in triage modal (disabled while editing or loading)
 		if (triageStage) {
 			let touchStartX = 0;
 			triageStage.addEventListener(
@@ -1936,9 +2379,16 @@ document.addEventListener("DOMContentLoaded", () => {
 		connectDatasetEventStream();
 	}
 
-	// Escape closes open modal/drawer first, then triage modal
 	document.addEventListener("keydown", (ev) => {
 		if (ev.key === "Escape") {
+			if (fallbackPickerBackdrop) {
+				closeFallbackFaceTimePicker();
+				return;
+			}
+			if (faceTimeModal && !faceTimeModal.classList.contains("hidden")) {
+				faceTimeModal.classList.add("hidden");
+				return;
+			}
 			if (purgeModal && !purgeModal.classList.contains("hidden")) {
 				setPurgeModalOpen(false);
 				return;
@@ -1975,7 +2425,6 @@ document.addEventListener("DOMContentLoaded", () => {
 		}
 	});
 
-	// Initial status & config fetch
 	loadUiConfig();
 	fetchHealth(false);
 });
