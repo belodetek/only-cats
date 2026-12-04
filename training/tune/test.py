@@ -59,7 +59,7 @@ def parse_args() -> argparse.Namespace:
         "--model",
         "-m",
         type=Path,
-        default="../runs/latest/weights/best.pt",
+        default="../runs/detect/prey_runs/yolo26s_prey/weights/best_openvino_model",
         help="Path to Stage 2 prey YOLO model weights (.pt file or OpenVINO directory)",
     )
     parser.add_argument(
