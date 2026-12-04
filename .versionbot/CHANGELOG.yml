@@ -1,4 +1,14 @@
 - commits:
+    - subject: "patch: Training data"
+      hash: 83f0828dcb4d84a68808e1fd10175eabb7212fa6
+      body: ""
+      footer: {}
+      author: Anton Belodedenko
+      nested: []
+  version: 0.2.7
+  title: ""
+  date: 2026-12-04T23:34:34.317Z
+- commits:
     - subject: "patch: Facetime button"
       hash: fee949517bed6045669d2ba4a075066cba2d1b96
       body: ""
