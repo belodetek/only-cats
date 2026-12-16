@@ -1,4 +1,14 @@
 - commits:
+    - subject: "patch: Update python Docker tag to v3.15"
+      hash: 8ac18d401ea81da2bb7c3d575c3f66813ec4a4d8
+      body: Update python from 3.12 to 3.15
+      footer: {}
+      author: belodetek[bot]
+      nested: []
+  version: 0.2.8
+  title: ""
+  date: 2026-12-16T01:20:26.136Z
+- commits:
     - subject: "patch: Training data"
       hash: 83f0828dcb4d84a68808e1fd10175eabb7212fa6
       body: ""
