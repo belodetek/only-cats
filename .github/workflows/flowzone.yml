@@ -10,7 +10,7 @@ on:
 jobs:
   flowzone:
     name: Flowzone
-    uses: product-os/flowzone/.github/workflows/flowzone.yml@ab77/compose-profiles
+    uses: product-os/flowzone/.github/workflows/flowzone.yml@51770492b3e40452193dde4c4019b86225933b68 # ab77/compose-profiles
     secrets:
       BALENA_API_KEY: ${{ secrets.BALENA_API_KEY }}
       CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
