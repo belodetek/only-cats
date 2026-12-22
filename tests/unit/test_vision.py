@@ -227,6 +227,50 @@ def test_cascade_inference_deduplicates_overlapping_cat_crops():
     assert detections[0].confidence == pytest.approx(0.95)
 
 
+def test_cascade_inference_includes_stage1_animal_boxes_when_requested():
+    """Verify include_stage1=True appends normalized Stage 1 cat/dog (15/16) detections."""
+    img_array = np.frombuffer(_solid_jpeg_bytes(1000, 1000), dtype=np.uint8)
+
+    cat_model = MagicMock()
+    cat_model.predict.return_value = [
+        _make_pixel_result(
+            [
+                (15, 0.88, (200.0, 100.0, 600.0, 500.0)),
+                (16, 0.61, (650.0, 300.0, 950.0, 700.0)),
+            ]
+        )
+    ]
+    prey_model = MagicMock()
+    prey_model.predict.side_effect = [
+        [_make_pixel_result([], orig_shape=(1000, 1000))],
+        [
+            _make_pixel_result(
+                [(0, 0.92, (100.0, 100.0, 200.0, 200.0))], orig_shape=(560, 560)
+            )
+        ],
+        [_make_pixel_result([], orig_shape=(560, 420))],
+    ]
+
+    cascade = vision.CascadeConfig(
+        cat_model=cat_model,
+        cat_conf=0.20,
+        pad_ratio=0.20,
+        include_stage1=True,
+    )
+    _, detections = vision.run_cascade_inference(
+        prey_model, img_array, conf=0.5, cascade=cascade
+    )
+
+    by_cls = {det.cls: det for det in detections}
+    assert set(by_cls.keys()) == {0, 15, 16}
+    assert by_cls[15].x == pytest.approx(0.40)
+    assert by_cls[15].y == pytest.approx(0.30)
+    assert by_cls[15].w == pytest.approx(0.40)
+    assert by_cls[15].h == pytest.approx(0.40)
+    assert by_cls[16].x == pytest.approx(0.80)
+    assert by_cls[16].y == pytest.approx(0.50)
+
+
 def test_persist_clean_pair_strips_exif_writes_metadata_and_keeps_yolo_zip_clean(
     tmp_data_dirs, monkeypatch
 ):

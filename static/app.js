@@ -69,6 +69,21 @@ document.addEventListener("DOMContentLoaded", () => {
 	const datasetPanel = document.getElementById("dataset-panel");
 	const datasetGrid = document.getElementById("dataset-grid");
 	const datasetCountBadge = document.getElementById("dataset-count-badge");
+	const datasetPagination = document.getElementById("dataset-pagination");
+	const datasetPageInfo = document.getElementById("dataset-page-info");
+	const btnDsPrevPage = document.getElementById("btn-ds-prev-page");
+	const btnDsNextPage = document.getElementById("btn-ds-next-page");
+
+	const btnDeleteFiltered = document.getElementById("btn-delete-filtered");
+	const deleteFilteredModal = document.getElementById("delete-filtered-modal");
+	const deleteFilteredTitle = document.getElementById("delete-filtered-title");
+	const deleteFilteredDesc = document.getElementById("delete-filtered-desc");
+	const btnCancelDeleteFiltered = document.getElementById(
+		"btn-cancel-delete-filtered",
+	);
+	const btnConfirmDeleteFiltered = document.getElementById(
+		"btn-confirm-delete-filtered",
+	);
 
 	const btnPurgeDataset = document.getElementById("btn-purge-dataset");
 	const purgeModal = document.getElementById("purge-modal");
@@ -109,8 +124,20 @@ document.addEventListener("DOMContentLoaded", () => {
 		repoUrl: "",
 	};
 
+	const DATASET_PAGE_SIZE = 12;
+	const FILTER_LABELS = {
+		all: "All",
+		prey: "Prey",
+		animal: "Cat/Dog",
+		empty: "Unlabeled",
+	};
+
 	const datasetState = {
 		filter: "all",
+		page: 0,
+		pageSize: DATASET_PAGE_SIZE,
+		total: 0,
+		counts: { all: 0, prey: 0, animal: 0, empty: 0 },
 		items: [],
 		activeIndex: -1,
 		isLoadingImage: false,
@@ -698,10 +725,15 @@ document.addEventListener("DOMContentLoaded", () => {
 			if (eventName === "version") {
 				checkUiVersion(data.ui_version);
 			} else if (eventName === "dataset") {
-				const total = Number(data.counts?.all ?? 0);
-				if (btnPurgeDataset) {
-					btnPurgeDataset.disabled = total === 0;
-				}
+				datasetState.counts = {
+					all: 0,
+					prey: 0,
+					animal: 0,
+					empty: 0,
+					...(data.counts || {}),
+				};
+				const total = Number(datasetState.counts.all ?? 0);
+				syncDatasetControls();
 				if (data.action === "created") {
 					pulseDatasetBadge(total);
 					const kind = data.event_type ? ` (${data.event_type})` : "";
@@ -1312,6 +1344,43 @@ document.addEventListener("DOMContentLoaded", () => {
 		}
 	}
 
+	function getBoxStyle(cls) {
+		if (cls === 0) {
+			return {
+				label: "Prey",
+				stroke: "#f43f5e",
+				selectedFill: "rgba(244, 63, 94, 0.16)",
+			};
+		}
+		if (cls === 15) {
+			return {
+				label: "Cat (15)",
+				stroke: "#22d3ee",
+				selectedFill: "rgba(34, 211, 238, 0.16)",
+			};
+		}
+		if (cls === 16) {
+			return {
+				label: "Dog (16)",
+				stroke: "#fbbf24",
+				selectedFill: "rgba(251, 191, 36, 0.16)",
+			};
+		}
+		return {
+			label: `Class ${cls}`,
+			stroke: "#38bdf8",
+			selectedFill: "rgba(56, 189, 248, 0.16)",
+		};
+	}
+
+	function getTriageGlobalIndex() {
+		return datasetState.page * datasetState.pageSize + datasetState.activeIndex;
+	}
+
+	function getTriageTotalCount() {
+		return Math.max(datasetState.total, datasetState.items.length);
+	}
+
 	function setTriageImageLoading(loading) {
 		datasetState.isLoadingImage = Boolean(loading);
 		if (triageLoading) {
@@ -1320,14 +1389,14 @@ document.addEventListener("DOMContentLoaded", () => {
 		if (triageImg) {
 			triageImg.classList.toggle("opacity-40", datasetState.isLoadingImage);
 		}
+		const globalIdx = getTriageGlobalIndex();
+		const totalInFilter = getTriageTotalCount();
 		if (btnTriagePrev) {
-			btnTriagePrev.disabled =
-				datasetState.isLoadingImage || datasetState.activeIndex <= 0;
+			btnTriagePrev.disabled = datasetState.isLoadingImage || globalIdx <= 0;
 		}
 		if (btnTriageNext) {
 			btnTriageNext.disabled =
-				datasetState.isLoadingImage ||
-				datasetState.activeIndex >= datasetState.items.length - 1;
+				datasetState.isLoadingImage || globalIdx >= totalInFilter - 1;
 		}
 	}
 
@@ -1336,11 +1405,14 @@ document.addEventListener("DOMContentLoaded", () => {
 		if (!item || !triageSubtitle) {
 			return;
 		}
+		const selBox = item.boxes[datasetState.selectedBoxIndex];
 		const selInfo =
-			datasetState.editMode && item.boxes.length
-				? ` · Selected #${datasetState.selectedBoxIndex + 1} (${item.boxes[datasetState.selectedBoxIndex]?.cls === 0 ? "Prey" : `Class ${item.boxes[datasetState.selectedBoxIndex]?.cls}`})`
+			datasetState.editMode && item.boxes.length && selBox
+				? ` · Selected #${datasetState.selectedBoxIndex + 1} (${getBoxStyle(selBox.cls).label})`
 				: "";
-		triageSubtitle.textContent = `${datasetState.activeIndex + 1} of ${datasetState.items.length} · ${item.boxes.length} box(es)${selInfo}`;
+		const globalIdx = getTriageGlobalIndex();
+		const totalInFilter = getTriageTotalCount();
+		triageSubtitle.textContent = `${globalIdx + 1} of ${totalInFilter} · ${item.boxes.length} box(es)${selInfo}`;
 		if (btnRemoveSelectedBox) {
 			btnRemoveSelectedBox.disabled = item.boxes.length === 0;
 		}
@@ -1505,15 +1577,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
 		triageSvg.innerHTML = list
 			.map((box, idx) => {
-				const isPrey = box.cls === 0;
+				const style = getBoxStyle(box.cls);
 				const isSelected =
 					datasetState.editMode && idx === datasetState.selectedBoxIndex;
-				const stroke = isPrey ? "#f43f5e" : "#38bdf8";
-				const fill = isSelected
-					? isPrey
-						? "rgba(244, 63, 94, 0.16)"
-						: "rgba(56, 189, 248, 0.16)"
-					: "transparent";
+				const stroke = style.stroke;
+				const fill = isSelected ? style.selectedFill : "transparent";
 				const norm = yoloToCorners(box);
 				const x1 = norm.x1 * pxW;
 				const y1 = norm.y1 * pxH;
@@ -1607,11 +1675,15 @@ document.addEventListener("DOMContentLoaded", () => {
 	function closeTriageModal() {
 		setBoxEditMode(false);
 		setTriageImageLoading(false);
+		const wasOpen = triageModal && !triageModal.classList.contains("hidden");
 		if (triageModal) {
 			triageModal.classList.add("hidden");
 		}
 		datasetState.activeIndex = -1;
 		syncSvgToImage();
+		if (wasOpen && datasetPanel && !datasetPanel.classList.contains("hidden")) {
+			loadDataset(false);
+		}
 	}
 
 	function openTriageAt(index, force = false) {
@@ -1649,6 +1721,101 @@ document.addEventListener("DOMContentLoaded", () => {
 		}
 	}
 
+	async function navigateTriage(delta) {
+		if (datasetState.isLoadingImage) {
+			return;
+		}
+		const nextLocal = datasetState.activeIndex + delta;
+		if (nextLocal >= 0 && nextLocal < datasetState.items.length) {
+			openTriageAt(nextLocal);
+			return;
+		}
+		const globalIdx = getTriageGlobalIndex();
+		if (delta > 0 && globalIdx + 1 < datasetState.total) {
+			datasetState.page += 1;
+			await loadDataset(false);
+			if (datasetState.items.length > 0) {
+				openTriageAt(0, true);
+			}
+		} else if (delta < 0 && datasetState.page > 0) {
+			datasetState.page -= 1;
+			await loadDataset(false);
+			if (datasetState.items.length > 0) {
+				openTriageAt(datasetState.items.length - 1, true);
+			}
+		}
+	}
+
+	function renderThumbnailBadge(item) {
+		if (item.has_prey) {
+			return '<span class="px-1.5 py-0.5 rounded bg-rose-600/90 text-white text-[10px]">Prey</span>';
+		}
+		const hasCat = item.boxes.some((b) => b.cls === 15);
+		const hasDog = item.boxes.some((b) => b.cls === 16);
+		if (hasCat && hasDog) {
+			return '<span class="px-1.5 py-0.5 rounded bg-cyan-600/90 text-white text-[10px]">Cat/Dog</span>';
+		}
+		if (hasCat) {
+			return '<span class="px-1.5 py-0.5 rounded bg-cyan-600/90 text-white text-[10px]">Cat</span>';
+		}
+		if (hasDog) {
+			return '<span class="px-1.5 py-0.5 rounded bg-amber-500/90 text-slate-950 font-medium text-[10px]">Dog</span>';
+		}
+		if (item.boxes.length) {
+			return `<span class="px-1.5 py-0.5 rounded bg-sky-600/90 text-white text-[10px]">Class ${escapeHtml(item.boxes[0].cls)}</span>`;
+		}
+		return '<span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">Empty</span>';
+	}
+
+	function syncDatasetControls() {
+		const counts = datasetState.counts || {};
+		const allCount = Number(counts.all ?? 0);
+		if (btnPurgeDataset) {
+			btnPurgeDataset.disabled = allCount === 0;
+		}
+		if (btnDeleteFiltered) {
+			const activeFilter = datasetState.filter;
+			const filterCount = Number(counts[activeFilter] ?? 0);
+			const canDelete = activeFilter !== "all" && filterCount > 0;
+			btnDeleteFiltered.disabled = !canDelete;
+			btnDeleteFiltered.title =
+				activeFilter === "all"
+					? "Select a filter (Prey, Cat/Dog, or Unlabeled) to delete matching captures"
+					: `Delete ${filterCount} ${FILTER_LABELS[activeFilter] || activeFilter} capture(s)`;
+		}
+		document.querySelectorAll(".ds-filter-btn").forEach((btn) => {
+			const key = btn.dataset.dsFilter;
+			const baseLabel = btn.dataset.dsLabel || FILTER_LABELS[key] || key;
+			const cnt = counts[key];
+			btn.textContent =
+				typeof cnt === "number" ? `${baseLabel} (${cnt})` : baseLabel;
+			btn.className =
+				key === datasetState.filter
+					? "ds-filter-btn whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-medium bg-sky-600 text-white"
+					: "ds-filter-btn whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300";
+		});
+
+		if (datasetPagination) {
+			const total = datasetState.total;
+			const pageSize = datasetState.pageSize;
+			const totalPages = Math.max(1, Math.ceil(total / pageSize));
+			datasetPagination.classList.toggle("hidden", total <= pageSize);
+			if (datasetPageInfo && total > 0) {
+				const start = datasetState.page * pageSize + 1;
+				const end = Math.min(total, start + datasetState.items.length - 1);
+				datasetPageInfo.textContent = `${start}–${end} of ${total} · Page ${datasetState.page + 1}/${totalPages}`;
+			} else if (datasetPageInfo) {
+				datasetPageInfo.textContent = "";
+			}
+			if (btnDsPrevPage) {
+				btnDsPrevPage.disabled = datasetState.page <= 0;
+			}
+			if (btnDsNextPage) {
+				btnDsNextPage.disabled = datasetState.page >= totalPages - 1;
+			}
+		}
+	}
+
 	function renderDatasetGrid() {
 		if (!datasetGrid) {
 			return;
@@ -1660,11 +1827,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		}
 		datasetGrid.innerHTML = datasetState.items
 			.map((item, idx) => {
-				const badge = item.has_prey
-					? '<span class="px-1.5 py-0.5 rounded bg-rose-600/90 text-white text-[10px]">Prey</span>'
-					: item.boxes.length
-						? `<span class="px-1.5 py-0.5 rounded bg-sky-600/90 text-white text-[10px]">Class ${escapeHtml(item.boxes[0].cls)}</span>`
-						: '<span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">Empty</span>';
+				const badge = renderThumbnailBadge(item);
 				const metaText = formatMetaSummary(item.meta);
 				const metaOverlay = metaText
 					? `<div class="ds-meta-pill absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-950/80 border border-slate-800/80 text-[10px] font-mono text-slate-200 backdrop-blur-[1px]">${escapeHtml(metaText)}</div>`
@@ -1693,27 +1856,115 @@ document.addEventListener("DOMContentLoaded", () => {
 			datasetPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
 		}
 		try {
-			const resp = await apiFetch(
-				`/ui/dataset/items?filter=${encodeURIComponent(datasetState.filter)}&limit=60`,
+			const offset = datasetState.page * datasetState.pageSize;
+			let resp = await apiFetch(
+				`/ui/dataset/items?filter=${encodeURIComponent(datasetState.filter)}&offset=${offset}&limit=${datasetState.pageSize}`,
 				{ cache: "no-store" },
 			);
 			if (!resp.ok) {
 				throw new Error(`HTTP ${resp.status}`);
 			}
-			const payload = await resp.json();
+			let payload = await resp.json();
+			let totalMatching = Number(payload.total ?? (payload.items || []).length);
+			if (
+				(!payload.items || payload.items.length === 0) &&
+				totalMatching > 0 &&
+				datasetState.page > 0
+			) {
+				datasetState.page = Math.max(
+					0,
+					Math.ceil(totalMatching / datasetState.pageSize) - 1,
+				);
+				const clampedOffset = datasetState.page * datasetState.pageSize;
+				resp = await apiFetch(
+					`/ui/dataset/items?filter=${encodeURIComponent(datasetState.filter)}&offset=${clampedOffset}&limit=${datasetState.pageSize}`,
+					{ cache: "no-store" },
+				);
+				if (!resp.ok) {
+					throw new Error(`HTTP ${resp.status}`);
+				}
+				payload = await resp.json();
+				totalMatching = Number(payload.total ?? (payload.items || []).length);
+			}
+
 			datasetState.items = payload.items || [];
-			const totalCount = payload.counts?.all ?? datasetState.items.length;
+			datasetState.total = totalMatching;
+			datasetState.counts = {
+				all: 0,
+				prey: 0,
+				animal: 0,
+				empty: 0,
+				...(payload.counts || {}),
+			};
+			const totalCount = datasetState.counts.all ?? datasetState.items.length;
 			if (datasetCountBadge) {
 				datasetCountBadge.textContent = String(totalCount);
 			}
-			if (btnPurgeDataset) {
-				btnPurgeDataset.disabled = totalCount === 0;
-			}
+			syncDatasetControls();
 			renderDatasetGrid();
 		} catch (err) {
 			if (reveal) {
 				datasetGrid.innerHTML = `<div class="col-span-full text-center text-xs text-rose-400 py-6">Failed to load captures (${err.message}).</div>`;
 				showToast(`Failed to load training images: ${err.message}`, "error");
+			}
+		}
+	}
+
+	function setDeleteFilteredModalOpen(open) {
+		if (!deleteFilteredModal) {
+			return;
+		}
+		if (open) {
+			const activeFilter = datasetState.filter;
+			const filterCount = Number(datasetState.counts[activeFilter] ?? 0);
+			if (activeFilter === "all" || filterCount <= 0) {
+				return;
+			}
+			const filterLabel = FILTER_LABELS[activeFilter] || activeFilter;
+			if (deleteFilteredTitle) {
+				deleteFilteredTitle.textContent = `Delete ${filterLabel} Captures?`;
+			}
+			if (deleteFilteredDesc) {
+				deleteFilteredDesc.textContent = `Permanently delete ${filterCount} ${filterLabel} capture(s), along with their YOLO .txt labels and .json metadata? This action cannot be undone.`;
+			}
+			if (btnConfirmDeleteFiltered) {
+				btnConfirmDeleteFiltered.disabled = false;
+			}
+		}
+		deleteFilteredModal.classList.toggle("hidden", !open);
+	}
+
+	async function executeDeleteFiltered() {
+		const activeFilter = datasetState.filter;
+		if (activeFilter === "all") {
+			return;
+		}
+		const filterLabel = FILTER_LABELS[activeFilter] || activeFilter;
+		if (btnConfirmDeleteFiltered) {
+			btnConfirmDeleteFiltered.disabled = true;
+		}
+		try {
+			const resp = await apiFetch("/ui/dataset/filtered", {
+				method: "DELETE",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ filter: activeFilter, confirm: true }),
+			});
+			if (!resp.ok) {
+				const errBody = await resp.json().catch(() => ({}));
+				throw new Error(errBody.detail || `HTTP ${resp.status}`);
+			}
+			const result = await resp.json();
+			setDeleteFilteredModalOpen(false);
+			datasetState.page = 0;
+			await loadDataset(false);
+			showToast(
+				`Deleted ${result.deleted_images ?? 0} ${filterLabel} images, ${result.deleted_labels ?? 0} labels, and ${result.deleted_meta ?? 0} metadata files.`,
+				"info",
+			);
+		} catch (err) {
+			showToast(`Filtered delete failed: ${err.message}`, "error");
+			if (btnConfirmDeleteFiltered) {
+				btnConfirmDeleteFiltered.disabled = false;
 			}
 		}
 	}
@@ -1754,13 +2005,14 @@ document.addEventListener("DOMContentLoaded", () => {
 			const result = await resp.json();
 			setPurgeModalOpen(false);
 			datasetState.items = [];
+			datasetState.page = 0;
+			datasetState.total = 0;
+			datasetState.counts = { all: 0, prey: 0, animal: 0, empty: 0 };
 			renderDatasetGrid();
 			if (datasetCountBadge) {
 				datasetCountBadge.textContent = "0";
 			}
-			if (btnPurgeDataset) {
-				btnPurgeDataset.disabled = true;
-			}
+			syncDatasetControls();
 			showToast(
 				`Purged ${result.deleted_images ?? 0} images, ${result.deleted_labels ?? 0} labels, and ${result.deleted_meta ?? 0} metadata files.`,
 				"info",
@@ -1789,12 +2041,11 @@ document.addEventListener("DOMContentLoaded", () => {
 		const updated = await resp.json();
 		item.boxes = updated.boxes;
 		item.has_prey = updated.boxes.some((b) => b.cls === 0);
+		item.has_animal = updated.boxes.some((b) => b.cls === 15 || b.cls === 16);
 		renderSvgBoxes(item.boxes);
 		renderDatasetGrid();
 		if (advanceAfter) {
-			openTriageAt(
-				Math.min(datasetState.activeIndex + 1, datasetState.items.length - 1),
-			);
+			await navigateTriage(1);
 		}
 	}
 
@@ -1812,9 +2063,19 @@ document.addEventListener("DOMContentLoaded", () => {
 					i === datasetState.selectedBoxIndex ? { ...b, cls: 0 } : b,
 				);
 			} else {
-				nextBoxes = item.boxes.length
-					? item.boxes.map((b, i) => ({ ...b, cls: i === 0 ? 0 : b.cls }))
-					: [{ cls: 0, x: 0.5, y: 0.5, w: 0.35, h: 0.35 }];
+				const nonAnimalIdx = item.boxes.findIndex(
+					(b) => b.cls !== 15 && b.cls !== 16,
+				);
+				if (nonAnimalIdx >= 0) {
+					nextBoxes = item.boxes.map((b, i) =>
+						i === nonAnimalIdx ? { ...b, cls: 0 } : b,
+					);
+				} else {
+					nextBoxes = [
+						...item.boxes,
+						{ cls: 0, x: 0.5, y: 0.5, w: 0.35, h: 0.35 },
+					];
+				}
 			}
 		}
 
@@ -1837,7 +2098,8 @@ document.addEventListener("DOMContentLoaded", () => {
 	}
 
 	async function deleteActiveItem() {
-		const item = datasetState.items[datasetState.activeIndex];
+		const prevIdx = datasetState.activeIndex;
+		const item = datasetState.items[prevIdx];
 		if (!item) {
 			return;
 		}
@@ -1848,17 +2110,12 @@ document.addEventListener("DOMContentLoaded", () => {
 			},
 		);
 		if (resp.ok) {
-			datasetState.items.splice(datasetState.activeIndex, 1);
-			renderDatasetGrid();
-			if (datasetCountBadge) {
-				datasetCountBadge.textContent = String(
-					Math.max(0, Number(datasetCountBadge.textContent) - 1),
-				);
+			await loadDataset(false);
+			if (datasetState.items.length > 0) {
+				openTriageAt(Math.min(prevIdx, datasetState.items.length - 1), true);
+			} else {
+				closeTriageModal();
 			}
-			openTriageAt(
-				Math.min(datasetState.activeIndex, datasetState.items.length - 1),
-				true,
-			);
 		}
 	}
 
@@ -2052,6 +2309,27 @@ document.addEventListener("DOMContentLoaded", () => {
 	}
 
 	if (btnDataset && datasetPanel && datasetGrid) {
+		if (btnDeleteFiltered) {
+			btnDeleteFiltered.addEventListener("click", () =>
+				setDeleteFilteredModalOpen(true),
+			);
+		}
+		if (btnCancelDeleteFiltered) {
+			btnCancelDeleteFiltered.addEventListener("click", () =>
+				setDeleteFilteredModalOpen(false),
+			);
+		}
+		if (deleteFilteredModal) {
+			deleteFilteredModal.addEventListener("click", (ev) => {
+				if (ev.target === deleteFilteredModal) {
+					setDeleteFilteredModalOpen(false);
+				}
+			});
+		}
+		if (btnConfirmDeleteFiltered) {
+			btnConfirmDeleteFiltered.addEventListener("click", executeDeleteFiltered);
+		}
+
 		if (btnPurgeDataset) {
 			btnPurgeDataset.addEventListener("click", () => setPurgeModalOpen(true));
 		}
@@ -2121,15 +2399,35 @@ document.addEventListener("DOMContentLoaded", () => {
 		document.querySelectorAll(".ds-filter-btn").forEach((btn) => {
 			btn.addEventListener("click", () => {
 				datasetState.filter = btn.dataset.dsFilter;
-				document.querySelectorAll(".ds-filter-btn").forEach((b) => {
-					b.className =
-						b.dataset.dsFilter === datasetState.filter
-							? "ds-filter-btn px-3 py-1.5 rounded-full text-xs font-medium bg-sky-600 text-white"
-							: "ds-filter-btn px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300";
-				});
+				datasetState.page = 0;
+				syncDatasetControls();
 				loadDataset(false);
 			});
 		});
+
+		if (btnDsPrevPage) {
+			btnDsPrevPage.addEventListener("click", () => {
+				if (datasetState.page > 0) {
+					datasetState.page -= 1;
+					datasetGrid.scrollTop = 0;
+					loadDataset(false);
+				}
+			});
+		}
+
+		if (btnDsNextPage) {
+			btnDsNextPage.addEventListener("click", () => {
+				const totalPages = Math.max(
+					1,
+					Math.ceil(datasetState.total / datasetState.pageSize),
+				);
+				if (datasetState.page < totalPages - 1) {
+					datasetState.page += 1;
+					datasetGrid.scrollTop = 0;
+					loadDataset(false);
+				}
+			});
+		}
 
 		datasetGrid.addEventListener("click", (ev) => {
 			const card = ev.target.closest("[data-ds-idx]");
@@ -2317,16 +2615,10 @@ document.addEventListener("DOMContentLoaded", () => {
 			btnCloseTriage.addEventListener("click", closeTriageModal);
 		}
 		if (btnTriagePrev) {
-			btnTriagePrev.addEventListener("click", () =>
-				openTriageAt(Math.max(0, datasetState.activeIndex - 1)),
-			);
+			btnTriagePrev.addEventListener("click", () => navigateTriage(-1));
 		}
 		if (btnTriageNext) {
-			btnTriageNext.addEventListener("click", () =>
-				openTriageAt(
-					Math.min(datasetState.items.length - 1, datasetState.activeIndex + 1),
-				),
-			);
+			btnTriageNext.addEventListener("click", () => navigateTriage(1));
 		}
 		const btnLabelPrey = document.getElementById("btn-label-prey");
 		if (btnLabelPrey) {
@@ -2361,14 +2653,7 @@ document.addEventListener("DOMContentLoaded", () => {
 					}
 					const dx = ev.changedTouches[0].screenX - touchStartX;
 					if (Math.abs(dx) > 48) {
-						openTriageAt(
-							dx < 0
-								? Math.min(
-										datasetState.items.length - 1,
-										datasetState.activeIndex + 1,
-									)
-								: Math.max(0, datasetState.activeIndex - 1),
-						);
+						navigateTriage(dx < 0 ? 1 : -1);
 					}
 				},
 				{ passive: true },
@@ -2389,6 +2674,13 @@ document.addEventListener("DOMContentLoaded", () => {
 				faceTimeModal.classList.add("hidden");
 				return;
 			}
+			if (
+				deleteFilteredModal &&
+				!deleteFilteredModal.classList.contains("hidden")
+			) {
+				setDeleteFilteredModalOpen(false);
+				return;
+			}
 			if (purgeModal && !purgeModal.classList.contains("hidden")) {
 				setPurgeModalOpen(false);
 				return;
@@ -2407,12 +2699,10 @@ document.addEventListener("DOMContentLoaded", () => {
 			return;
 		}
 		if (ev.key === "ArrowLeft" && !datasetState.isLoadingImage) {
-			openTriageAt(Math.max(0, datasetState.activeIndex - 1));
+			navigateTriage(-1);
 		}
 		if (ev.key === "ArrowRight" && !datasetState.isLoadingImage) {
-			openTriageAt(
-				Math.min(datasetState.items.length - 1, datasetState.activeIndex + 1),
-			);
+			navigateTriage(1);
 		}
 		if (ev.key === "e" || ev.key === "E") {
 			setBoxEditMode(!datasetState.editMode);

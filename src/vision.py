@@ -16,6 +16,7 @@ from ultralytics import YOLO
 
 # MS COCO class IDs for Stage 1 animal ROI gating (15=cat, 16=dog)
 COCO_ANIMAL_CLASSES = [15, 16]
+COCO_ANIMAL_NAMES: dict[int, str] = {15: "cat", 16: "dog"}
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,7 @@ class CascadeConfig:
     min_crop_px: int = 160
     crop_conf_boost: float = 0.08
     agreement_boost: float = 0.05
+    include_stage1: bool = False
 
 
 def load_model_metadata(weights_path: str | Path) -> dict[str, Any]:
@@ -236,12 +238,12 @@ def _pad_crop_box(
     return (cx1, cy1, cx2, cy2) if cx2 > cx1 and cy2 > cy1 else None
 
 
-def _locate_cat_crops(
+def _run_stage1_gate(
     img: np.ndarray, cascade: CascadeConfig
-) -> list[tuple[int, int, int, int]]:
-    """Run Stage 1 detector and return padded pixel crops around detected cats/dogs."""
+) -> tuple[list[tuple[int, int, int, int]], list[FusedDetection]]:
+    """Run Stage 1 detector and return (padded pixel crops, normalized animal detections)."""
     if cascade.cat_model is None:
-        return []
+        return [], []
     full_wh = (img.shape[1], img.shape[0])
     gate_results = cascade.cat_model.predict(
         source=img,
@@ -260,7 +262,17 @@ def _locate_cat_crops(
             )
             if crop is not None and crop not in crops:
                 crops.append(crop)
-    return crops
+    stage1_dets = _deduplicate_detections(
+        _extract_detections(gate_results, full_wh=full_wh, min_conf=cascade.cat_conf)
+    )
+    return crops, stage1_dets
+
+
+def _locate_cat_crops(
+    img: np.ndarray, cascade: CascadeConfig
+) -> list[tuple[int, int, int, int]]:
+    """Run Stage 1 detector and return padded pixel crops around detected cats/dogs."""
+    return _run_stage1_gate(img, cascade)[0]
 
 
 def run_cascade_inference(
@@ -276,26 +288,32 @@ def run_cascade_inference(
 
     cfg = cascade or CascadeConfig()
     full_wh = (img.shape[1], img.shape[0])
-    full_results = prey_model.predict(source=img, conf=conf, verbose=False)
-    merged = _extract_detections(full_results, full_wh=full_wh, min_conf=conf)
+    merged = _extract_detections(
+        prey_model.predict(source=img, conf=conf, verbose=False),
+        full_wh=full_wh,
+        min_conf=conf,
+    )
 
+    crops, stage1_dets = _run_stage1_gate(img, cfg)
     crop_min_conf = min(0.95, conf + max(0.0, cfg.crop_conf_boost))
-    for cx1, cy1, cx2, cy2 in _locate_cat_crops(img, cfg):
-        crop_results = prey_model.predict(
-            source=img[cy1:cy2, cx1:cx2], conf=crop_min_conf, verbose=False
-        )
+    for crop in crops:
         merged.extend(
             _extract_detections(
-                crop_results,
-                offset_xy=(cx1, cy1),
+                prey_model.predict(
+                    source=img[crop[1] : crop[3], crop[0] : crop[2]],
+                    conf=crop_min_conf,
+                    verbose=False,
+                ),
+                offset_xy=(crop[0], crop[1]),
                 full_wh=full_wh,
                 min_conf=crop_min_conf,
             )
         )
 
-    return img, _deduplicate_detections(
+    prey_dets = _deduplicate_detections(
         merged, agreement_boost=max(0.0, cfg.agreement_boost)
     )
+    return img, (prey_dets + stage1_dets if cfg.include_stage1 else prey_dets)
 
 
 def run_inference(model: YOLO, img_array: np.ndarray, conf: float):

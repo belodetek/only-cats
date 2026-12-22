@@ -291,18 +291,27 @@
 				id="dataset-panel"
 				class="hidden w-full max-w-xl rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 mb-4"
 			>
-				<div class="flex items-center justify-between gap-2 mb-3">
+				<div class="flex flex-wrap items-center justify-between gap-2 mb-3">
 					<div class="flex items-center gap-2 text-sm font-semibold text-sky-400">
 						<i data-lucide="database" class="w-4 h-4"></i>
 						<span>Training Captures</span>
 					</div>
-					<div class="flex items-center gap-2">
+					<div class="flex items-center gap-1.5 sm:gap-2">
 						<a
 							href="/ui/dataset/export.zip"
 							class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
 						>
 							Export ZIP
 						</a>
+						<button
+							id="btn-delete-filtered"
+							type="button"
+							disabled
+							title="Select a filter (Prey, Cat/Dog, or Unlabeled) to delete matching captures"
+							class="text-xs px-2.5 py-1 rounded-lg bg-amber-950/90 hover:bg-amber-900 border border-amber-700 text-amber-200 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+						>
+							Delete
+						</button>
 						<button
 							id="btn-purge-dataset"
 							type="button"
@@ -325,21 +334,32 @@
 					<button
 						type="button"
 						data-ds-filter="all"
-						class="ds-filter-btn px-3 py-1.5 rounded-full text-xs font-medium bg-sky-600 text-white"
+						data-ds-label="All"
+						class="ds-filter-btn whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-medium bg-sky-600 text-white"
 					>
 						All
 					</button>
 					<button
 						type="button"
 						data-ds-filter="prey"
-						class="ds-filter-btn px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300"
+						data-ds-label="Prey"
+						class="ds-filter-btn whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300"
 					>
 						Prey
 					</button>
 					<button
 						type="button"
+						data-ds-filter="animal"
+						data-ds-label="Cat/Dog"
+						class="ds-filter-btn whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300"
+					>
+						Cat/Dog
+					</button>
+					<button
+						type="button"
 						data-ds-filter="empty"
-						class="ds-filter-btn px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300"
+						data-ds-label="Unlabeled"
+						class="ds-filter-btn whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300"
 					>
 						Unlabeled
 					</button>
@@ -350,6 +370,31 @@
 					id="dataset-grid"
 					class="grid grid-cols-2 sm:grid-cols-3 auto-rows-max gap-2.5 max-h-[55dvh] overflow-y-auto overscroll-contain pr-1"
 				></div>
+
+				<!-- Pagination Controls -->
+				<div
+					id="dataset-pagination"
+					class="hidden mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-2 text-xs text-slate-400"
+				>
+					<button
+						id="btn-ds-prev-page"
+						type="button"
+						class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+					>
+						← Prev
+					</button>
+					<span
+						id="dataset-page-info"
+						class="font-mono text-[11px] text-slate-400"
+					></span>
+					<button
+						id="btn-ds-next-page"
+						type="button"
+						class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+					>
+						Next →
+					</button>
+				</div>
 			</section>
 		</main>
 
@@ -687,6 +732,60 @@
 							Next →
 						</button>
 					</div>
+				</div>
+			</div>
+		</div>
+
+        <!-- Filtered Dataset Delete Confirmation Modal -->
+		<div
+			id="delete-filtered-modal"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="delete-filtered-title"
+			class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-[1px] flex items-center justify-center p-4"
+		>
+			<div
+				class="w-full max-w-md rounded-2xl bg-slate-900 border border-amber-700/70 shadow-2xl p-5 flex flex-col gap-4"
+			>
+				<div class="flex items-start gap-3">
+					<div
+						class="p-2 rounded-xl bg-amber-950/90 border border-amber-700 text-amber-400 shrink-0"
+					>
+						<i data-lucide="alert-triangle" class="w-5 h-5"></i>
+					</div>
+					<div>
+						<h2
+							id="delete-filtered-title"
+							class="text-base font-semibold text-slate-100"
+						>
+							Delete Filtered Captures?
+						</h2>
+						<p
+							id="delete-filtered-desc"
+							class="text-xs text-slate-400 mt-1 leading-relaxed"
+						>
+							This will permanently delete all captures matching the active filter,
+							along with their YOLO <code class="text-slate-300">.txt</code> labels
+							and <code class="text-slate-300">.json</code> metadata.
+						</p>
+					</div>
+				</div>
+
+				<div class="flex items-center justify-end gap-2 pt-1">
+					<button
+						id="btn-cancel-delete-filtered"
+						type="button"
+						class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 cursor-pointer"
+					>
+						No
+					</button>
+					<button
+						id="btn-confirm-delete-filtered"
+						type="button"
+						class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+					>
+						Yes, Delete
+					</button>
 				</div>
 			</div>
 		</div>

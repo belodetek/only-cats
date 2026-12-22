@@ -19,6 +19,7 @@ from metrics import METRICS
 from notifications import persist_and_notify
 from state import AppState
 from vision import (
+    COCO_ANIMAL_NAMES,
     CascadeConfig,
     FusedDetection,
     compute_sharpness,
@@ -89,14 +90,15 @@ def _extract_detections(
     if len(top_result.boxes) == 0:
         return [], []
     names = getattr(model, "names", {}) or {}
-    detected_classes = [
-        (
-            names.get(int(cls_id), str(int(cls_id)))
-            if isinstance(names, dict)
-            else names[int(cls_id)]
-        )
-        for cls_id in top_result.boxes.cls
-    ]
+    detected_classes: list[str] = []
+    for raw_cls in top_result.boxes.cls:
+        cid = int(raw_cls)
+        if isinstance(names, dict) and cid in names:
+            detected_classes.append(str(names[cid]))
+        elif not isinstance(names, dict) and 0 <= cid < len(names):
+            detected_classes.append(str(names[cid]))
+        else:
+            detected_classes.append(COCO_ANIMAL_NAMES.get(cid, str(cid)))
     confidences = [float(conf) for conf in top_result.boxes.conf]
     return detected_classes, list(zip(detected_classes, confidences))
 
@@ -221,7 +223,12 @@ async def _handle_prey_match(
     ) -> Optional[tuple[str, str]]:
         return _persist_clean_pair(raw_bytes, result, prefix=prefix, meta=event_data)
 
-    METRICS.record_prey_detection(detections, is_test=is_test)
+    prey_detections = [
+        (cls_name, conf)
+        for cls_name, conf in detections
+        if cls_name in config.target_classes
+    ]
+    METRICS.record_prey_detection(prey_detections, is_test=is_test)
     await persist_and_notify(img, top_result, event_data, _persist_with_meta)
 
 
@@ -258,7 +265,9 @@ async def _run_evaluation_pipeline(
         cat_model = getattr(state, "cat_model", None)
         if cat_model is not None:
             cascade = CascadeConfig(
-                cat_model=cat_model, cat_conf=config.cat_conf_threshold
+                cat_model=cat_model,
+                cat_conf=config.cat_conf_threshold,
+                include_stage1=True,
             )
             img, fused = await asyncio.to_thread(
                 run_cascade_inference,

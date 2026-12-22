@@ -24,6 +24,8 @@ _DATASET_SUBSCRIBERS: set[
     tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]
 ] = set()
 ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
+STAGE1_ANIMAL_IDS = frozenset({15, 16})
+FILTERABLE_DELETE_MODES = frozenset({"prey", "animal", "empty"})
 THUMB_MAX_WIDTH = 360
 _ZIP_CHUNK_SIZE = 64 * 1024
 
@@ -34,6 +36,13 @@ class PurgeDatasetPayload(BaseModel):  # pylint: disable=too-few-public-methods
     """Confirmation payload required to permanently purge the dataset."""
 
     confirm: str
+
+
+class DeleteFilteredPayload(BaseModel):  # pylint: disable=too-few-public-methods
+    """Confirmation payload required to delete captures matching an active filter."""
+
+    filter: str
+    confirm: bool = False
 
 
 class YoloBox(BaseModel):  # pylint: disable=too-few-public-methods
@@ -273,13 +282,88 @@ def parse_yolo_labels(label_path: Path) -> list[dict[str, Any]]:
     return boxes
 
 
+def _classify_boxes(
+    boxes: list[dict[str, Any]], prey_ids: set[int]
+) -> tuple[bool, bool, bool]:
+    """Return (has_prey, has_animal, is_empty) flags for a parsed YOLO box list."""
+    has_prey = any(box["cls"] in prey_ids for box in boxes)
+    has_animal = any(box["cls"] in STAGE1_ANIMAL_IDS for box in boxes)
+    return has_prey, has_animal, len(boxes) == 0
+
+
+def _matches_filter(
+    filter_mode: str, has_prey: bool, has_animal: bool, is_empty: bool
+) -> bool:
+    """Return True if an item's classification flags satisfy filter_mode."""
+    if filter_mode == "prey":
+        return has_prey
+    if filter_mode == "animal":
+        return has_animal
+    if filter_mode == "empty":
+        return is_empty
+    return True
+
+
+def delete_filtered_dataset(filter_mode: str) -> dict[str, int]:
+    """Delete training images, YOLO .txt labels, and .json metadata matching filter_mode."""
+    if filter_mode not in FILTERABLE_DELETE_MODES:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid filter for bulk delete; choose prey, animal, or empty",
+        )
+
+    deleted_images = 0
+    deleted_labels = 0
+    deleted_meta = 0
+    prey_ids = set(range(len(config.target_classes)))
+    images_dir = Path(config.images_dir)
+
+    if images_dir.is_dir():
+        for img_path in list(images_dir.iterdir()):
+            if (
+                not img_path.is_file()
+                or img_path.name.startswith(".")
+                or img_path.suffix.lower() not in ALLOWED_IMAGE_EXTS
+            ):
+                continue
+            label_path = _label_path_for(img_path)
+            boxes = parse_yolo_labels(label_path)
+            if not _matches_filter(filter_mode, *_classify_boxes(boxes, prey_ids)):
+                continue
+
+            meta_path = _meta_path_for(img_path)
+            img_path.unlink(missing_ok=True)
+            deleted_images += 1
+            if label_path.is_file():
+                label_path.unlink(missing_ok=True)
+                deleted_labels += 1
+            if meta_path.is_file():
+                meta_path.unlink(missing_ok=True)
+                deleted_meta += 1
+
+    logger.warning(
+        "Filtered dataset delete (%s): %d images, %d labels, %d metadata files deleted.",
+        filter_mode,
+        deleted_images,
+        deleted_labels,
+        deleted_meta,
+    )
+    publish_dataset_event("deleted_filtered")
+    return {
+        "deleted_images": deleted_images,
+        "deleted_labels": deleted_labels,
+        "deleted_meta": deleted_meta,
+    }
+
+
 def list_dataset_items(
     filter_mode: str = "all", offset: int = 0, limit: int = 30
 ) -> dict[str, Any]:
     """List captured images newest-first with YOLO boxes, metadata, and counts."""
+    empty_counts = {"all": 0, "prey": 0, "animal": 0, "empty": 0}
     images_dir = Path(config.images_dir)
     if not images_dir.is_dir():
-        return {"items": [], "total": 0, "counts": {"all": 0, "prey": 0, "empty": 0}}
+        return {"items": [], "total": 0, "counts": empty_counts}
 
     files = sorted(
         (
@@ -294,23 +378,22 @@ def list_dataset_items(
     # The model only detects contraband, so every configured target class is a
     # prey class; YOLO label ids are 0-based indices over config.target_classes.
     prey_ids = set(range(len(config.target_classes)))
-    counts = {"all": 0, "prey": 0, "empty": 0}
+    counts = dict(empty_counts)
     matched: list[dict[str, Any]] = []
 
     for img_path in files:
         boxes = parse_yolo_labels(_label_path_for(img_path))
-        has_prey = any(box["cls"] in prey_ids for box in boxes)
-        is_empty = len(boxes) == 0
+        has_prey, has_animal, is_empty = _classify_boxes(boxes, prey_ids)
 
         counts["all"] += 1
         if has_prey:
             counts["prey"] += 1
+        if has_animal:
+            counts["animal"] += 1
         if is_empty:
             counts["empty"] += 1
 
-        if filter_mode == "prey" and not has_prey:
-            continue
-        if filter_mode == "empty" and not is_empty:
+        if not _matches_filter(filter_mode, has_prey, has_animal, is_empty):
             continue
 
         matched.append(
@@ -318,6 +401,7 @@ def list_dataset_items(
                 "filename": img_path.name,
                 "timestamp": int(img_path.stat().st_mtime),
                 "has_prey": has_prey,
+                "has_animal": has_animal,
                 "boxes": boxes,
                 "meta": read_json_meta(_meta_path_for(img_path)),
                 "image_url": f"/ui/dataset/image/{img_path.name}",
@@ -385,6 +469,22 @@ def delete_dataset_item(filename: str) -> None:
     publish_dataset_event("deleted", filename=filename)
 
 
+def _strip_stage1_label_lines(raw_text: str) -> str:
+    """Remove Stage 1 animal (15/16) boxes when exporting single-class Stage 2 YOLO ZIPs."""
+    kept: list[str] = []
+    for line in raw_text.splitlines():
+        parts = line.strip().split()
+        if not parts:
+            continue
+        try:
+            if int(parts[0]) in STAGE1_ANIMAL_IDS:
+                continue
+        except ValueError:
+            pass
+        kept.append(line.strip())
+    return ("\n".join(kept) + "\n") if kept else ""
+
+
 def iter_dataset_zip() -> Iterator[bytes]:
     """Stream a YOLO-formatted dataset ZIP with metadata-stripped images."""
     images_dir = Path(config.images_dir)
@@ -412,7 +512,7 @@ def iter_dataset_zip() -> Iterator[bytes]:
 
                     lbl_path = labels_dir / f"{img_path.stem}.txt"
                     lbl_text = (
-                        lbl_path.read_text(encoding="utf-8")
+                        _strip_stage1_label_lines(lbl_path.read_text(encoding="utf-8"))
                         if lbl_path.is_file()
                         else ""
                     )

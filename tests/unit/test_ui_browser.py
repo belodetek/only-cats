@@ -812,3 +812,102 @@ def test_ui_disables_backend_features_when_offline_and_recovers_via_backoff(
     expect(page.locator("#btn-info")).to_be_enabled()
     expect(page.locator("#btn-drawer")).to_be_enabled()
     expect(page.locator("#btn-dataset")).to_be_enabled()
+
+
+def _seed_mixed_dataset(sample_jpeg_bytes: bytes) -> None:
+    """Seed 14 captures (1 prey, 2 Stage 1 cat/dog, 11 unlabeled) for UI tests."""
+    for idx in range(11):
+        dataset.save_clean_capture(
+            stem=f"train_empty_{idx:02d}",
+            raw_image_bytes=sample_jpeg_bytes,
+            boxes=[],
+            meta={"event_type": "TRAINING"},
+        )
+    dataset.save_clean_capture(
+        stem="train_cat_01",
+        raw_image_bytes=sample_jpeg_bytes,
+        boxes=[dataset.YoloBox(cls=15, x=0.4, y=0.5, w=0.3, h=0.4)],
+        meta={"event_type": "TRAINING"},
+    )
+    dataset.save_clean_capture(
+        stem="train_cat_dog_02",
+        raw_image_bytes=sample_jpeg_bytes,
+        boxes=[
+            dataset.YoloBox(cls=15, x=0.35, y=0.5, w=0.25, h=0.35),
+            dataset.YoloBox(cls=16, x=0.70, y=0.55, w=0.25, h=0.35),
+        ],
+        meta={"event_type": "TRAINING"},
+    )
+    dataset.save_clean_capture(
+        stem="prey_hit_01",
+        raw_image_bytes=sample_jpeg_bytes,
+        boxes=[dataset.YoloBox(cls=0, x=0.5, y=0.5, w=0.2, h=0.2)],
+        meta={"event_type": "ANIMAL"},
+    )
+
+
+def test_dataset_animal_filter_pagination_and_filtered_delete_in_browser(
+    page: Page, live_ui_server, tmp_data_dirs, sample_jpeg_bytes
+):
+    """Verify pagination, Cat/Dog (15/16) filter & box colors, and Yes/No filtered delete."""
+    base_url, _ = live_ui_server
+    _ = tmp_data_dirs
+    _seed_mixed_dataset(sample_jpeg_bytes)
+
+    stub_external_cdns(page, base_url)
+    page.goto(f"{base_url}/", wait_until="networkidle")
+
+    expect(page.locator("#dataset-count-badge")).to_have_text("14")
+    page.locator("#btn-dataset").click()
+    expect(page.locator("#dataset-panel")).to_be_visible()
+
+    # 1. Pagination on 'All' (14 items across 2 pages of 12) + Delete disabled on 'All'
+    expect(page.locator("#btn-delete-filtered")).to_be_disabled()
+    expect(page.locator("#dataset-pagination")).to_be_visible()
+    expect(page.locator("#dataset-page-info")).to_have_text("1–12 of 14 · Page 1/2")
+    expect(page.locator("#dataset-grid [data-ds-idx]")).to_have_count(12)
+
+    page.locator("#btn-ds-next-page").click()
+    expect(page.locator("#dataset-page-info")).to_have_text("13–14 of 14 · Page 2/2")
+    expect(page.locator("#dataset-grid [data-ds-idx]")).to_have_count(2)
+    page.locator("#btn-ds-prev-page").click()
+    expect(page.locator("#dataset-page-info")).to_have_text("1–12 of 14 · Page 1/2")
+
+    # 2. Switch to Cat/Dog (15/16) filter -> verify SVG colors (#22d3ee cat, #fbbf24 dog)
+    page.locator("[data-ds-filter='animal']").click()
+    expect(page.locator("#dataset-pagination")).to_be_hidden()
+    expect(page.locator("#dataset-grid [data-ds-idx]")).to_have_count(2)
+    expect(page.locator("#btn-delete-filtered")).to_be_enabled()
+
+    page.locator("#dataset-grid [data-ds-idx='0']").click()
+    expect(page.locator("#triage-modal")).to_be_visible()
+    expect(page.locator("#triage-svg rect").nth(0)).to_have_attribute(
+        "stroke", "#22d3ee"
+    )
+    expect(page.locator("#triage-svg rect").nth(1)).to_have_attribute(
+        "stroke", "#fbbf24"
+    )
+    page.locator("#btn-close-triage").click()
+
+    # 3. Switch to Unlabeled filter -> test No (cancel) then Yes, Delete confirmation
+    page.locator("[data-ds-filter='empty']").click()
+    expect(page.locator("#dataset-grid [data-ds-idx]")).to_have_count(11)
+    page.locator("#btn-delete-filtered").click()
+    expect(page.locator("#delete-filtered-modal")).to_be_visible()
+    expect(page.locator("#delete-filtered-desc")).to_contain_text(
+        "11 Unlabeled capture(s)"
+    )
+
+    page.locator("#btn-cancel-delete-filtered").click()
+    expect(page.locator("#delete-filtered-modal")).to_be_hidden()
+    expect(page.locator("#dataset-count-badge")).to_have_text("14")
+
+    page.locator("#btn-delete-filtered").click()
+    page.locator("#btn-confirm-delete-filtered").click()
+    expect(page.locator("#delete-filtered-modal")).to_be_hidden()
+    expect(page.locator("#toast")).to_contain_text("Deleted 11 Unlabeled images")
+    expect(page.locator("#dataset-count-badge")).to_have_text("3")
+    expect(page.locator("#btn-delete-filtered")).to_be_disabled()
+
+    page.locator("[data-ds-filter='all']").click()
+    expect(page.locator("#dataset-grid [data-ds-idx]")).to_have_count(3)

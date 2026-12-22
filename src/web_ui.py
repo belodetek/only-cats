@@ -13,9 +13,11 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 import config
 from dataset import (
+    DeleteFilteredPayload,
     LabelUpdatePayload,
     PurgeDatasetPayload,
     delete_dataset_item,
+    delete_filtered_dataset,
     get_image_bytes,
     iter_dataset_zip,
     list_dataset_items,
@@ -217,7 +219,9 @@ async def ui_force_unlock(request: Request) -> dict:
 
 @router.get("/ui/dataset/items")
 async def ui_dataset_items(
-    filter_mode: str = Query("all", alias="filter", pattern="^(all|prey|empty)$"),
+    filter_mode: str = Query(
+        "all", alias="filter", pattern="^(all|prey|animal|empty)$"
+    ),
     offset: int = Query(0, ge=0),
     limit: int = Query(30, ge=1, le=100),
 ) -> dict:
@@ -258,6 +262,18 @@ def export_dataset_zip():
         media_type="application/zip",
         headers={"Content-Disposition": 'attachment; filename="only-cats-dataset.zip"'},
     )
+
+
+@router.delete("/ui/dataset/filtered")
+async def ui_dataset_delete_filtered(payload: DeleteFilteredPayload) -> dict:
+    """Delete captured images, labels, and metadata matching an active filter."""
+    if not payload.confirm:
+        raise HTTPException(
+            status_code=400,
+            detail='Confirmation required: send {"filter": "...", "confirm": true}',
+        )
+    counts = delete_filtered_dataset(payload.filter)
+    return {"deleted_filter": payload.filter, **counts}
 
 
 @router.delete("/ui/dataset")
