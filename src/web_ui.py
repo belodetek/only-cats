@@ -13,6 +13,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 import config
 from dataset import (
+    DATASET_FILTER_PATTERN,
+    FILTER_ALL,
     DeleteFilteredPayload,
     LabelUpdatePayload,
     PurgeDatasetPayload,
@@ -220,7 +222,7 @@ async def ui_force_unlock(request: Request) -> dict:
 @router.get("/ui/dataset/items")
 async def ui_dataset_items(
     filter_mode: str = Query(
-        "all", alias="filter", pattern="^(all|prey|animal|empty)$"
+        FILTER_ALL, alias="filter", pattern=DATASET_FILTER_PATTERN
     ),
     offset: int = Query(0, ge=0),
     limit: int = Query(30, ge=1, le=100),

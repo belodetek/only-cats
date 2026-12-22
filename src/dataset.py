@@ -24,7 +24,13 @@ _DATASET_SUBSCRIBERS: set[
     tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]
 ] = set()
 ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
-FILTERABLE_DELETE_MODES = frozenset({"prey", "animal", "empty"})
+FILTER_ALL = "all"
+FILTER_PREY = "prey"
+FILTER_ANIMAL = "animal"
+FILTER_EMPTY = "empty"
+DATASET_FILTER_MODES = (FILTER_ALL, FILTER_PREY, FILTER_ANIMAL, FILTER_EMPTY)
+FILTERABLE_DELETE_MODES = frozenset(DATASET_FILTER_MODES[1:])
+DATASET_FILTER_PATTERN = f"^({'|'.join(DATASET_FILTER_MODES)})$"
 THUMB_MAX_WIDTH = 360
 _ZIP_CHUNK_SIZE = 64 * 1024
 
@@ -89,7 +95,7 @@ def publish_dataset_event(
     """Broadcast updated dataset counts to all SSE clients from any thread."""
     if not _DATASET_SUBSCRIBERS:
         return
-    counts = list_dataset_items(filter_mode="all", offset=0, limit=1)["counts"]
+    counts = list_dataset_items(filter_mode=FILTER_ALL, offset=0, limit=1)["counts"]
     payload: dict[str, Any] = {"action": action, "counts": counts}
     if filename:
         payload["filename"] = filename
@@ -294,11 +300,11 @@ def _matches_filter(
     filter_mode: str, has_prey: bool, has_animal: bool, is_empty: bool
 ) -> bool:
     """Return True if an item's classification flags satisfy filter_mode."""
-    if filter_mode == "prey":
+    if filter_mode == FILTER_PREY:
         return has_prey
-    if filter_mode == "animal":
+    if filter_mode == FILTER_ANIMAL:
         return has_animal
-    if filter_mode == "empty":
+    if filter_mode == FILTER_EMPTY:
         return is_empty
     return True
 
@@ -306,9 +312,10 @@ def _matches_filter(
 def delete_filtered_dataset(filter_mode: str) -> dict[str, int]:
     """Delete training images, YOLO .txt labels, and .json metadata matching filter_mode."""
     if filter_mode not in FILTERABLE_DELETE_MODES:
+        valid_choices = ", ".join(DATASET_FILTER_MODES[1:])
         raise HTTPException(
             status_code=400,
-            detail="Invalid filter for bulk delete; choose prey, animal, or empty",
+            detail=f"Invalid filter for bulk delete; choose {valid_choices}",
         )
 
     deleted_images = 0
@@ -356,10 +363,10 @@ def delete_filtered_dataset(filter_mode: str) -> dict[str, int]:
 
 
 def list_dataset_items(
-    filter_mode: str = "all", offset: int = 0, limit: int = 30
+    filter_mode: str = FILTER_ALL, offset: int = 0, limit: int = 30
 ) -> dict[str, Any]:
     """List captured images newest-first with YOLO boxes, metadata, and counts."""
-    empty_counts = {"all": 0, "prey": 0, "animal": 0, "empty": 0}
+    empty_counts = dict.fromkeys(DATASET_FILTER_MODES, 0)
     images_dir = Path(config.images_dir)
     if not images_dir.is_dir():
         return {"items": [], "total": 0, "counts": empty_counts}
@@ -384,13 +391,13 @@ def list_dataset_items(
         boxes = parse_yolo_labels(_label_path_for(img_path))
         has_prey, has_animal, is_empty = _classify_boxes(boxes, prey_ids)
 
-        counts["all"] += 1
+        counts[FILTER_ALL] += 1
         if has_prey:
-            counts["prey"] += 1
+            counts[FILTER_PREY] += 1
         if has_animal:
-            counts["animal"] += 1
+            counts[FILTER_ANIMAL] += 1
         if is_empty:
-            counts["empty"] += 1
+            counts[FILTER_EMPTY] += 1
 
         if not _matches_filter(filter_mode, has_prey, has_animal, is_empty):
             continue
@@ -484,6 +491,17 @@ def _strip_stage1_label_lines(raw_text: str) -> str:
     return ("\n".join(kept) + "\n") if kept else ""
 
 
+def _build_dataset_yaml() -> str:
+    """Build YOLO data.yaml content with class names derived from config.target_classes."""
+    sorted_targets = sorted(config.target_classes)
+    if not sorted_targets:
+        return "path: .\ntrain: images\nval: images\nnames: {}\n"
+    names_block = "\n".join(
+        f"  {idx}: {name}" for idx, name in enumerate(sorted_targets)
+    )
+    return f"path: .\ntrain: images\nval: images\nnames:\n{names_block}\n"
+
+
 def iter_dataset_zip() -> Iterator[bytes]:
     """Stream a YOLO-formatted dataset ZIP with metadata-stripped images."""
     images_dir = Path(config.images_dir)
@@ -491,10 +509,7 @@ def iter_dataset_zip() -> Iterator[bytes]:
 
     with tempfile.NamedTemporaryFile(prefix="onlycats-dataset-", suffix=".zip") as tmp:
         with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED) as zf:
-            zf.writestr(
-                "data.yaml",
-                "path: .\ntrain: images\nval: images\nnames:\n  0: prey\n",
-            )
+            zf.writestr("data.yaml", _build_dataset_yaml())
             if images_dir.is_dir():
                 for img_path in sorted(images_dir.iterdir()):
                     if (

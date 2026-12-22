@@ -94,7 +94,7 @@ def test_path_traversal_rejected(tmp_path, monkeypatch):
     assert exc_info.value.status_code == 400
 
 
-def test_dataset_api_relabel_delete_and_zip_export(tmp_data_dirs):
+def test_dataset_api_relabel_delete_and_zip_export(tmp_data_dirs, monkeypatch):
     """Verify PUT labels, GET export.zip, and DELETE item endpoints end-to-end."""
     images_dir, labels_dir = tmp_data_dirs
 
@@ -138,6 +138,13 @@ def test_dataset_api_relabel_delete_and_zip_export(tmp_data_dirs):
         exported_lbl = zf.read("labels/frame_01.txt").decode("utf-8")
         assert "0 0.250000 0.350000 0.200000 0.200000" in exported_lbl
         assert "15 " not in exported_lbl
+
+    # Verify data.yaml names block derives dynamically from config.target_classes
+    monkeypatch.setattr(config, "target_classes", {"bird", "mouse"})
+    custom_zip = client.get("/ui/dataset/export.zip")
+    with zipfile.ZipFile(io.BytesIO(custom_zip.content)) as zf:
+        custom_yaml = zf.read("data.yaml").decode("utf-8")
+        assert "  0: bird\n  1: mouse\n" in custom_yaml
 
     # Delete frame_01.jpg and verify both image and label are removed
     del_resp = client.delete("/ui/dataset/items/frame_01.jpg")
