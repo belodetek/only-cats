@@ -24,7 +24,6 @@ _DATASET_SUBSCRIBERS: set[
     tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]
 ] = set()
 ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
-STAGE1_ANIMAL_IDS = frozenset({15, 16})
 FILTERABLE_DELETE_MODES = frozenset({"prey", "animal", "empty"})
 THUMB_MAX_WIDTH = 360
 _ZIP_CHUNK_SIZE = 64 * 1024
@@ -287,7 +286,7 @@ def _classify_boxes(
 ) -> tuple[bool, bool, bool]:
     """Return (has_prey, has_animal, is_empty) flags for a parsed YOLO box list."""
     has_prey = any(box["cls"] in prey_ids for box in boxes)
-    has_animal = any(box["cls"] in STAGE1_ANIMAL_IDS for box in boxes)
+    has_animal = any(box["cls"] in config.stage1_classes for box in boxes)
     return has_prey, has_animal, len(boxes) == 0
 
 
@@ -477,7 +476,7 @@ def _strip_stage1_label_lines(raw_text: str) -> str:
         if not parts:
             continue
         try:
-            if int(parts[0]) in STAGE1_ANIMAL_IDS:
+            if int(parts[0]) in config.stage1_classes:
                 continue
         except ValueError:
             pass

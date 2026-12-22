@@ -135,7 +135,7 @@ def test_cascade_inference_remaps_crop_boxes_to_full_frame():
 
     assert img is not None
     cat_model.predict.assert_called_once()
-    assert cat_model.predict.call_args[1]["classes"] == vision.COCO_ANIMAL_CLASSES
+    assert cat_model.predict.call_args[1]["classes"] == list(config.stage1_classes)
     assert cat_model.predict.call_args[1]["conf"] == 0.20
 
     assert prey_model.predict.call_count == 2

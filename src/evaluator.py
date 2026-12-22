@@ -19,7 +19,6 @@ from metrics import METRICS
 from notifications import persist_and_notify
 from state import AppState
 from vision import (
-    COCO_ANIMAL_NAMES,
     CascadeConfig,
     FusedDetection,
     compute_sharpness,
@@ -98,7 +97,7 @@ def _extract_detections(
         elif not isinstance(names, dict) and 0 <= cid < len(names):
             detected_classes.append(str(names[cid]))
         else:
-            detected_classes.append(COCO_ANIMAL_NAMES.get(cid, str(cid)))
+            detected_classes.append(config.stage1_classes.get(cid, str(cid)))
     confidences = [float(conf) for conf in top_result.boxes.conf]
     return detected_classes, list(zip(detected_classes, confidences))
 

@@ -46,3 +46,13 @@ def test_config_parses_webhook_secret_and_in_training(monkeypatch):
 
     assert config.webhook_secret == "custom-secret"
     assert config.in_training is True
+
+
+def test_config_parses_stage1_classes(monkeypatch):
+    """Verify STAGE1_CLASSES parses id:name pairs and defaults to {15: 'cat', 16: 'dog'}."""
+    importlib.reload(config)
+    assert config.stage1_classes == {15: "cat", 16: "dog"}
+
+    monkeypatch.setenv("STAGE1_CLASSES", " 15:cat , 16:dog , 14:bird ")
+    importlib.reload(config)
+    assert config.stage1_classes == {15: "cat", 16: "dog", 14: "bird"}

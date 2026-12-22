@@ -13,10 +13,7 @@ import yaml
 from ultralytics import YOLO
 
 # pylint: enable=import-error
-
-# MS COCO class IDs for Stage 1 animal ROI gating (15=cat, 16=dog)
-COCO_ANIMAL_CLASSES = [15, 16]
-COCO_ANIMAL_NAMES: dict[int, str] = {15: "cat", 16: "dog"}
+import config
 
 
 @dataclass(frozen=True)
@@ -247,7 +244,7 @@ def _run_stage1_gate(
     full_wh = (img.shape[1], img.shape[0])
     gate_results = cascade.cat_model.predict(
         source=img,
-        classes=COCO_ANIMAL_CLASSES,
+        classes=list(config.stage1_classes),
         conf=cascade.cat_conf,
         verbose=False,
     )
