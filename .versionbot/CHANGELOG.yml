@@ -1,4 +1,26 @@
 - commits:
+    - subject: "patch: Deduplicate dataset filter modes and zip YAML names"
+      hash: 89161940a62dc26865272d50ef7c3f0d58c580ba
+      body: ""
+      footer: {}
+      author: Anton Belodedenko
+      nested: []
+    - subject: "patch: Consolidate Stage 1 class definitions into config"
+      hash: d04d331e8239c6262dc68515adc44c7ec65565da
+      body: ""
+      footer: {}
+      author: Anton Belodedenko
+      nested: []
+    - subject: "minor: Filtered dataset delete, Stage 1 Cat/Dog filter, and pagination"
+      hash: fdcb57e222d36619705a3d54889ec662ceb384a8
+      body: ""
+      footer: {}
+      author: Anton Belodedenko
+      nested: []
+  version: 0.3.0
+  title: ""
+  date: 2026-12-22T21:35:42.833Z
+- commits:
     - subject: "patch: Pin product-os/flowzone action to 5177049"
       hash: c324cc0462b8ce1ceab01ff1d6636f92baf3aa51
       body: Update product-os/flowzone
