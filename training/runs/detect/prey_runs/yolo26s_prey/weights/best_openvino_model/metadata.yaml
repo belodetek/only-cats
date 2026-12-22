@@ -1,7 +1,7 @@
 description: Ultralytics YOLO26s model trained on /Users/anton/dev/__personal__/carate/only-cats/training/tune/data.yaml
 author: Ultralytics
-date: "2026-12-04T11:37:22.605402-07:00"
-version: "8.4.220"
+date: "2026-12-22T16:18:05.648027-07:00"
+version: "8.4.254"
 license: AGPL-3.0 License (https://ultralytics.com/license)
 docs: https://docs.ultralytics.com
 stride: 32
@@ -19,6 +19,7 @@ args:
   fraction: 1.0
   quantize: null
   nms: null
+  embed: null
   dynamic: false
 channels: 3
 end2end: false
