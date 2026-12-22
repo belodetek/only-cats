@@ -25,6 +25,21 @@ def _read_balena_metadata() -> tuple[str, str]:
     return version, repository_url
 
 
+def _parse_stage1_classes(raw: str) -> dict[int, str]:
+    """Parse comma-separated 'id:name' pairs (e.g. '15:cat,16:dog') into a dict."""
+    mapping: dict[int, str] = {}
+    for entry in raw.split(","):
+        item = entry.strip()
+        if not item:
+            continue
+        cls_part, sep, name_part = item.partition(":")
+        cls_id = int(cls_part.strip())
+        mapping[cls_id] = (
+            name_part.strip() if sep and name_part.strip() else str(cls_id)
+        )
+    return mapping
+
+
 level: str = os.getenv("LOG_LEVEL", "INFO")
 app_name: str = os.getenv("APP_NAME", "iwatch-ulock")
 _DEFAULT_VERSION, _DEFAULT_REPO_URL = _read_balena_metadata()
@@ -65,6 +80,10 @@ cat_model_weights_path: str = os.getenv(
     "CAT_MODEL_WEIGHTS_PATH", "weights/yolo26s_int8_openvino_model"
 )
 cat_conf_threshold: float = float(os.getenv("CAT_CONF_THRESHOLD", "0.20"))
+# MS COCO class IDs/names for Stage 1 animal ROI gating (15=cat, 16=dog)
+stage1_classes: dict[int, str] = _parse_stage1_classes(
+    os.getenv("STAGE1_CLASSES", "15:cat,16:dog")
+)
 model_weights_path: str = os.getenv("MODEL_WEIGHTS_PATH", "weights/best_openvino_model")
 data_root: str = os.getenv("DATA_DIR", "/data")
 images_dir = os.path.join(data_root, os.getenv("IMAGES_DIR", "images"))

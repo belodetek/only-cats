@@ -12,9 +12,10 @@ import pytest
 
 import config
 import evaluator
+import metrics
 import only_cats
 from state import AppState
-from tests.conftest import make_yolo_result
+from tests.conftest import _patch_metrics_store, make_yolo_result
 
 
 def _make_state(
@@ -439,3 +440,87 @@ async def test_prey_detection_locks_immediately_even_during_prelock_cooldown(
 
     state.controller.trigger_lock.assert_called_once_with(5.0)
     assert state.prelock_cooldown_until == 0.0
+
+
+@pytest.mark.asyncio
+async def test_cascade_in_training_persists_stage1_animal_boxes_without_locking(
+    tmp_data_dirs, sample_jpeg_bytes, monkeypatch
+):
+    """Stage 1 cat/dog (15/16) detections without prey must not lock, but persist in training."""
+    images_dir, labels_dir = tmp_data_dirs
+    monkeypatch.setattr(config, "in_training", True)
+    state = _make_state(sample_jpeg_bytes=sample_jpeg_bytes, names={0: "prey"})
+    state.cat_model = MagicMock()
+
+    decoded = cv2.imdecode(
+        np.frombuffer(sample_jpeg_bytes, dtype=np.uint8), cv2.IMREAD_COLOR
+    )
+    monkeypatch.setattr(
+        evaluator,
+        "run_cascade_inference",
+        lambda *_a, **_kw: (
+            decoded,
+            [
+                evaluator.FusedDetection(
+                    cls=15, confidence=0.86, x=0.5, y=0.5, w=0.4, h=0.4
+                )
+            ],
+        ),
+    )
+
+    await evaluator.fetch_and_evaluate(
+        state, config.camera_url, webhook_event={"alarm_type": "ANIMAL"}
+    )
+
+    state.controller.trigger_lock.assert_not_called()
+    saved_jpgs = list(images_dir.glob("train_*.jpg"))
+    saved_txts = list(labels_dir.glob("train_*.txt"))
+    assert len(saved_jpgs) == 1
+    assert saved_txts[0].read_text(encoding="utf-8").strip() == (
+        "15 0.500000 0.500000 0.400000 0.400000"
+    )
+
+
+@pytest.mark.asyncio
+async def test_cascade_prey_with_stage1_cat_persists_both_and_counts_only_prey_metric(
+    tmp_data_dirs, sample_jpeg_bytes, monkeypatch
+):
+    """Prey + Stage 1 cat detection locks, saves both 0 and 15 boxes, and counts 1 prey metric."""
+    _, labels_dir = tmp_data_dirs
+    store = metrics.MetricsStore()
+    _patch_metrics_store(monkeypatch, store)
+    state = _make_state(sample_jpeg_bytes=sample_jpeg_bytes, names={0: "prey"})
+    state.cat_model = MagicMock()
+
+    decoded = cv2.imdecode(
+        np.frombuffer(sample_jpeg_bytes, dtype=np.uint8), cv2.IMREAD_COLOR
+    )
+    monkeypatch.setattr(
+        evaluator,
+        "run_cascade_inference",
+        lambda *_a, **_kw: (
+            decoded,
+            [
+                evaluator.FusedDetection(
+                    cls=0, confidence=0.93, x=0.3, y=0.4, w=0.1, h=0.1
+                ),
+                evaluator.FusedDetection(
+                    cls=15, confidence=0.89, x=0.5, y=0.5, w=0.5, h=0.5
+                ),
+            ],
+        ),
+    )
+
+    with patch("notifications.send_signal_prey_alert", new_callable=AsyncMock):
+        await evaluator.fetch_and_evaluate(
+            state, config.camera_url, webhook_event={"alarm_type": "ANIMAL"}
+        )
+
+    state.controller.trigger_lock.assert_called_once_with(config.lockout_duration_sec)
+    saved_txts = list(labels_dir.glob("prey_*.txt"))
+    assert len(saved_txts) == 1
+    assert saved_txts[0].read_text(encoding="utf-8").splitlines() == [
+        "0 0.300000 0.400000 0.100000 0.100000",
+        "15 0.500000 0.500000 0.500000 0.500000",
+    ]
+    assert store.snapshot_json()["totals"]["prey_detections"] == 1

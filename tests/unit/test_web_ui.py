@@ -112,6 +112,10 @@ def test_ui_root_serves_html_and_static_assets():
     assert 'id="telemetry-drawer"' in resp.text
     assert 'href="/metrics"' in resp.text
     assert 'id="btn-purge-dataset"' in resp.text
+    assert 'id="btn-delete-filtered"' in resp.text
+    assert 'id="delete-filtered-modal"' in resp.text
+    assert 'data-ds-filter="animal"' in resp.text
+    assert 'id="dataset-pagination"' in resp.text
     assert 'id="purge-modal"' in resp.text
     assert 'id="purge-confirm-input"' in resp.text
 
@@ -170,11 +174,15 @@ def test_csrf_blocks_cross_origin_and_headerless_ui_posts():
     no_header = client.post("/ui/lock")
     assert no_header.status_code == 403
 
-    # 2. Bare DELETE /ui/dataset without X-Requested-With -> 403
+    # 2. Bare DELETE /ui/dataset and /ui/dataset/filtered without X-Requested-With -> 403
     no_header_purge = client.request(
         "DELETE", "/ui/dataset", json={"confirm": "DELETE"}
     )
     assert no_header_purge.status_code == 403
+    no_header_filtered = client.request(
+        "DELETE", "/ui/dataset/filtered", json={"filter": "empty", "confirm": True}
+    )
+    assert no_header_filtered.status_code == 403
 
     # 3. Cross-origin fetch with mismatched Origin -> 403
     bad_origin = client.post(

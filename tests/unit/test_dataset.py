@@ -35,28 +35,44 @@ def _write_sample_capture(
 
 
 def test_list_filter_and_thumbnail_generation(tmp_data_dirs):
-    """Verify newest-first listing, prey/empty filters, and downscaled thumbnails."""
+    """Verify newest-first listing, prey/animal/empty filters, pagination, and thumbnails."""
     images_dir, labels_dir = tmp_data_dirs
 
     _write_sample_capture(
         images_dir, labels_dir, "other_cls.jpg", "1 0.5 0.5 0.4 0.4\n"
     )
     _write_sample_capture(
+        images_dir, labels_dir, "cat_only.jpg", "15 0.5 0.5 0.6 0.6\n"
+    )
+    _write_sample_capture(
         images_dir,
         labels_dir,
         "prey_hit.jpg",
-        "0 0.7 0.6 0.1 0.1\n1 0.4 0.5 0.3 0.4\n",
+        "0 0.7 0.6 0.1 0.1\n16 0.4 0.5 0.3 0.4\n",
     )
     _write_sample_capture(images_dir, labels_dir, "unlabeled.jpg", None)
 
     all_res = dataset.list_dataset_items(filter_mode="all")
-    assert all_res["counts"] == {"all": 3, "prey": 1, "empty": 1}
-    assert all_res["total"] == 3
+    assert all_res["counts"] == {"all": 4, "prey": 1, "animal": 2, "empty": 1}
+    assert all_res["total"] == 4
+
+    paged_res = dataset.list_dataset_items(filter_mode="all", offset=1, limit=2)
+    assert paged_res["total"] == 4
+    assert len(paged_res["items"]) == 2
 
     prey_res = dataset.list_dataset_items(filter_mode="prey")
     assert prey_res["total"] == 1
     assert prey_res["items"][0]["filename"] == "prey_hit.jpg"
     assert prey_res["items"][0]["has_prey"] is True
+    assert prey_res["items"][0]["has_animal"] is True
+
+    animal_res = dataset.list_dataset_items(filter_mode="animal")
+    assert animal_res["total"] == 2
+    assert {it["filename"] for it in animal_res["items"]} == {
+        "cat_only.jpg",
+        "prey_hit.jpg",
+    }
+    assert all(it["has_animal"] is True for it in animal_res["items"])
 
     empty_res = dataset.list_dataset_items(filter_mode="empty")
     assert empty_res["total"] == 1
@@ -78,7 +94,7 @@ def test_path_traversal_rejected(tmp_path, monkeypatch):
     assert exc_info.value.status_code == 400
 
 
-def test_dataset_api_relabel_delete_and_zip_export(tmp_data_dirs):
+def test_dataset_api_relabel_delete_and_zip_export(tmp_data_dirs, monkeypatch):
     """Verify PUT labels, GET export.zip, and DELETE item endpoints end-to-end."""
     images_dir, labels_dir = tmp_data_dirs
 
@@ -87,10 +103,15 @@ def test_dataset_api_relabel_delete_and_zip_export(tmp_data_dirs):
 
     client = TestClient(only_cats.app, headers={"X-Requested-With": "fetch"})
 
-    # Relabel frame_01.jpg to class 0 (prey)
+    # Relabel frame_01.jpg to class 0 (prey) + Stage 1 class 15 (cat)
     put_resp = client.put(
         "/ui/dataset/labels/frame_01.jpg",
-        json={"boxes": [{"cls": 0, "x": 0.25, "y": 0.35, "w": 0.2, "h": 0.2}]},
+        json={
+            "boxes": [
+                {"cls": 0, "x": 0.25, "y": 0.35, "w": 0.2, "h": 0.2},
+                {"cls": 15, "x": 0.5, "y": 0.5, "w": 0.6, "h": 0.6},
+            ]
+        },
     )
     assert put_resp.status_code == 200
     assert put_resp.json()["boxes"][0]["cls"] == 0
@@ -98,7 +119,7 @@ def test_dataset_api_relabel_delete_and_zip_export(tmp_data_dirs):
         labels_dir / "frame_01.txt"
     ).read_text(encoding="utf-8")
 
-    # Export ZIP archive and verify single-class 0: prey data.yaml
+    # Export ZIP archive and verify single-class 0: prey data.yaml and stripped Stage 1 15/16 rows
     zip_resp = client.get("/ui/dataset/export.zip")
     assert zip_resp.status_code == 200
     assert zip_resp.headers["content-type"] == "application/zip"
@@ -114,6 +135,16 @@ def test_dataset_api_relabel_delete_and_zip_export(tmp_data_dirs):
         data_yaml = zf.read("data.yaml").decode("utf-8")
         assert "0: prey" in data_yaml
         assert "1:" not in data_yaml
+        exported_lbl = zf.read("labels/frame_01.txt").decode("utf-8")
+        assert "0 0.250000 0.350000 0.200000 0.200000" in exported_lbl
+        assert "15 " not in exported_lbl
+
+    # Verify data.yaml names block derives dynamically from config.target_classes
+    monkeypatch.setattr(config, "target_classes", {"bird", "mouse"})
+    custom_zip = client.get("/ui/dataset/export.zip")
+    with zipfile.ZipFile(io.BytesIO(custom_zip.content)) as zf:
+        custom_yaml = zf.read("data.yaml").decode("utf-8")
+        assert "  0: bird\n  1: mouse\n" in custom_yaml
 
     # Delete frame_01.jpg and verify both image and label are removed
     del_resp = client.delete("/ui/dataset/items/frame_01.jpg")
@@ -183,3 +214,65 @@ def test_dataset_api_purge_requires_delete_confirmation(tmp_data_dirs):
     }
     assert not list(images_dir.iterdir())
     assert not list(labels_dir.iterdir())
+
+
+def test_dataset_api_delete_filtered_requires_confirm_and_scopes_to_filter(
+    tmp_data_dirs,
+):
+    """Verify DELETE /ui/dataset/filtered validates confirm/filter and deletes only matches."""
+    images_dir, labels_dir = tmp_data_dirs
+
+    _write_sample_capture(images_dir, labels_dir, "prey_01.jpg", "0 0.5 0.5 0.2 0.2\n")
+    _write_sample_capture(images_dir, labels_dir, "cat_01.jpg", "15 0.5 0.5 0.5 0.5\n")
+    _write_sample_capture(images_dir, labels_dir, "dog_02.jpg", "16 0.4 0.4 0.3 0.3\n")
+    _write_sample_capture(images_dir, labels_dir, "empty_01.jpg", "")
+    (labels_dir / "empty_01.json").write_text(
+        '{"event_type": "TRAINING"}', encoding="utf-8"
+    )
+    (labels_dir / "cat_01.json").write_text(
+        '{"event_type": "TRAINING"}', encoding="utf-8"
+    )
+
+    client = TestClient(only_cats.app, headers={"X-Requested-With": "fetch"})
+
+    # Reject missing confirmation or invalid "all" filter
+    unconfirmed = client.request(
+        "DELETE", "/ui/dataset/filtered", json={"filter": "empty", "confirm": False}
+    )
+    assert unconfirmed.status_code == 400
+    all_rejected = client.request(
+        "DELETE", "/ui/dataset/filtered", json={"filter": "all", "confirm": True}
+    )
+    assert all_rejected.status_code == 400
+    assert len(list(images_dir.glob("*.jpg"))) == 4
+
+    # Delete only unlabeled (empty) captures
+    del_empty = client.request(
+        "DELETE", "/ui/dataset/filtered", json={"filter": "empty", "confirm": True}
+    )
+    assert del_empty.status_code == 200
+    assert del_empty.json() == {
+        "deleted_filter": "empty",
+        "deleted_images": 1,
+        "deleted_labels": 1,
+        "deleted_meta": 1,
+    }
+    assert not (images_dir / "empty_01.jpg").exists()
+    assert (images_dir / "prey_01.jpg").exists()
+    assert (images_dir / "cat_01.jpg").exists()
+    assert (images_dir / "dog_02.jpg").exists()
+
+    # Delete Cat/Dog (animal: 15/16) captures while preserving prey_01.jpg
+    del_animal = client.request(
+        "DELETE", "/ui/dataset/filtered", json={"filter": "animal", "confirm": True}
+    )
+    assert del_animal.status_code == 200
+    assert del_animal.json() == {
+        "deleted_filter": "animal",
+        "deleted_images": 2,
+        "deleted_labels": 2,
+        "deleted_meta": 1,
+    }
+    assert not (images_dir / "cat_01.jpg").exists()
+    assert not (images_dir / "dog_02.jpg").exists()
+    assert (images_dir / "prey_01.jpg").exists()

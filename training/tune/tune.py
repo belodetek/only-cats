@@ -9,12 +9,25 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-# pylint: disable=import-error
+# pylint: disable=import-error,wrong-import-position
 import cv2
 import yaml
 from ultralytics import YOLO
 
-# pylint: enable=import-error
+REPO_ROOT = next(
+    (
+        p
+        for p in Path(__file__).resolve().parents
+        if (p / "src" / "config.py").is_file()
+    ),
+    None,
+)
+if REPO_ROOT and str(REPO_ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "src"))
+
+import config
+
+# pylint: enable=import-error,wrong-import-position
 
 DEFAULT_BASE_WEIGHTS = Path("../runs/detect/prey_runs/yolo26s_prey/weights/best.pt")
 DEFAULT_CAT_GATE_WEIGHTS = Path("../s1/yolo26s_int8_openvino_model")
@@ -25,9 +38,8 @@ DEFAULT_IMGSZ = (
     1280  # Matches 4K Reolink snapshots; keep aligned with model.predict(imgsz=...)
 )
 
-# Must match COCO_ANIMAL_CLASSES and CascadeConfig defaults in src/vision.py
-COCO_ANIMAL_CLASSES = [15, 16]
-CAT_GATE_CONF = 0.20
+# Must match CascadeConfig defaults in src/vision.py
+CAT_GATE_CONF = config.cat_conf_threshold
 CROP_PAD_RATIO = 0.20
 MIN_CROP_PX = 160
 CROP_PREFIX = "catcrop_"
@@ -253,7 +265,7 @@ def _crops_for_image(
     )
     results = cat_model.predict(
         source=img,
-        classes=COCO_ANIMAL_CLASSES,
+        classes=list(config.stage1_classes),
         conf=CAT_GATE_CONF,
         verbose=False,
     )
