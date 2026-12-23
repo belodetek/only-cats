@@ -1,4 +1,15 @@
 - commits:
+    - subject: "patch: Add Stage 1 cat/dog fine-tuning workflow and stacked-box
+        suppression"
+      hash: 19b13d6ce1461d8d40d233805648e8f5d4c07de1
+      body: ""
+      footer: {}
+      author: Anton Belodedenko
+      nested: []
+  version: 0.3.2
+  title: ""
+  date: 2026-12-23T02:42:53.130Z
+- commits:
     - subject: "patch: Training (false positives)"
       hash: 45447fca15bb4517ca41e11f60b32064d67843c7
       body: ""
