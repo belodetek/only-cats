@@ -55,6 +55,7 @@ _BASE_CONFIG_OVERRIDES: dict[str, object] = {
     "in_training": False,
     "min_blur_variance": 65.0,
     "conf_threshold": 0.55,
+    "cat_conf_threshold": 0.20,
     "stage1_classes": {15: "cat", 16: "dog"},
     "target_classes": {"prey"},
     "lockout_duration_sec": 5.0,

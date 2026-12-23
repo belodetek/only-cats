@@ -31,7 +31,25 @@
 
 	python3 train.py
 
-## tuning
+## stage 1 (cat/dog gate)
+> fine-tunes stock `yolo26s.pt` (preserving 80-class COCO indices `15: cat`, `16: dog`) on
+  full-frame porch captures (`../tune/images` + `s1/labels`) and exports FP16 OpenVINO IR to
+  `s1/weights/yolo26s_openvino_model`
+
+    pushd s1
+
+    # (optional) draft Stage 1 labels for any newly added full-frame images in ../tune/images
+    python3 predict.py
+
+    # (optional) render boxed verification previews into s1/verify/
+    python3 verify.py
+
+    # fine-tune yolo26s.pt on MPS GPU, export OpenVINO, and verify recall/specificity
+    python3 tune.py --device mps
+
+    popd
+
+## tuning (stage 2 prey)
 > [scp-uuid] in your own training images, generate draft labels, verify and fine tune the
   base model
 

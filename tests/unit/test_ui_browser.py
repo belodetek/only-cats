@@ -517,7 +517,11 @@ def test_traefik_renders_friendly_502_page_when_backend_down(
     page = context.new_page()
     try:
         write_traefik_upstream("http://127.0.0.1:59999")
-        page.wait_for_timeout(1200)  # allow Traefik file watcher to reload
+        for _ in range(25):
+            probe = page.request.get(f"{traefik_ui_server['balena_http']}/health")
+            if probe.status == 502:
+                break
+            page.wait_for_timeout(200)
 
         resp = page.goto(
             f"{traefik_ui_server['domain_https']}/", wait_until="domcontentloaded"

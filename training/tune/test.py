@@ -7,20 +7,12 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-REPO_ROOT = next(
-    (
-        p
-        for p in Path(__file__).resolve().parents
-        if (p / "src" / "config.py").is_file()
-    ),
-    None,
-)
-if REPO_ROOT and str(REPO_ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-import config
 import numpy as np
 from ultralytics import YOLO
+
+import config
 from vision import (
     CascadeConfig,
     _locate_cat_crops,
@@ -65,7 +57,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--cat-model",
         type=Path,
-        default="../s1/yolo26s_int8_openvino_model",
+        default="../s1/weights/yolo26s_openvino_model",
         help="Path to Stage 1 cat-gate YOLO weights (default: %(default)s)",
     )
     parser.add_argument(

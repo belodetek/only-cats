@@ -271,6 +271,38 @@ def test_cascade_inference_includes_stage1_animal_boxes_when_requested():
     assert by_cls[16].y == pytest.approx(0.50)
 
 
+def test_cascade_stage1_suppresses_stacked_cross_class_animal_boxes():
+    """Stacked cat (15) + dog (16) predictions on the same animal collapse to top score."""
+    img_array = np.frombuffer(_solid_jpeg_bytes(1000, 1000), dtype=np.uint8)
+
+    cat_model = MagicMock()
+    cat_model.predict.return_value = [
+        _make_pixel_result(
+            [
+                (15, 0.86, (300.0, 300.0, 650.0, 700.0)),
+                (16, 0.31, (305.0, 302.0, 648.0, 698.0)),
+            ]
+        )
+    ]
+
+    prey_model = MagicMock()
+    prey_model.predict.return_value = [_make_pixel_result([], orig_shape=(1000, 1000))]
+
+    cascade = vision.CascadeConfig(cat_model=cat_model, include_stage1=True)
+    _, detections = vision.run_cascade_inference(
+        prey_model, img_array, conf=0.55, cascade=cascade
+    )
+
+    assert len(detections) == 1
+    det = detections[0]
+    assert det.cls == 15
+    assert det.confidence == pytest.approx(0.86)
+    assert det.x == pytest.approx(0.475)
+    assert det.y == pytest.approx(0.50)
+    assert det.w == pytest.approx(0.35)
+    assert det.h == pytest.approx(0.40)
+
+
 def test_persist_clean_pair_strips_exif_writes_metadata_and_keeps_yolo_zip_clean(
     tmp_data_dirs, monkeypatch
 ):
