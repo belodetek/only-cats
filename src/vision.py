@@ -235,6 +235,17 @@ def _pad_crop_box(
     return (cx1, cy1, cx2, cy2) if cx2 > cx1 and cy2 > cy1 else None
 
 
+def _suppress_stacked_animals(
+    detections: list[FusedDetection], iou_threshold: float = 0.75
+) -> list[FusedDetection]:
+    """Collapse stacked cross-class animal predictions (e.g. cat+dog on one animal)."""
+    kept: list[FusedDetection] = []
+    for cand in sorted(detections, key=lambda d: d.confidence, reverse=True):
+        if all(_boxes_iou(prev, cand) < iou_threshold for prev in kept):
+            kept.append(cand)
+    return kept
+
+
 def _run_stage1_gate(
     img: np.ndarray, cascade: CascadeConfig
 ) -> tuple[list[tuple[int, int, int, int]], list[FusedDetection]]:
@@ -248,21 +259,24 @@ def _run_stage1_gate(
         conf=cascade.cat_conf,
         verbose=False,
     )
-    crops: list[tuple[int, int, int, int]] = []
-    for res in gate_results or []:
-        boxes = getattr(res, "boxes", None)
-        if boxes is None or len(boxes) == 0:
-            continue
-        for xyxy in boxes.xyxy.cpu().numpy():
-            crop = _pad_crop_box(
-                xyxy, cascade.pad_ratio, full_wh, min_crop_px=cascade.min_crop_px
-            )
-            if crop is not None and crop not in crops:
-                crops.append(crop)
-    stage1_dets = _deduplicate_detections(
+    deduped = _deduplicate_detections(
         _extract_detections(gate_results, full_wh=full_wh, min_conf=cascade.cat_conf)
     )
-    return crops, stage1_dets
+    crops: list[tuple[int, int, int, int]] = []
+    fw, fh = full_wh
+    for det in deduped:
+        xyxy = (
+            round((det.x - det.w / 2.0) * fw, 4),
+            round((det.y - det.h / 2.0) * fh, 4),
+            round((det.x + det.w / 2.0) * fw, 4),
+            round((det.y + det.h / 2.0) * fh, 4),
+        )
+        crop = _pad_crop_box(
+            xyxy, cascade.pad_ratio, full_wh, min_crop_px=cascade.min_crop_px
+        )
+        if crop is not None and crop not in crops:
+            crops.append(crop)
+    return crops, _suppress_stacked_animals(deduped)
 
 
 def _locate_cat_crops(

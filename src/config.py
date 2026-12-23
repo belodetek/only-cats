@@ -77,7 +77,7 @@ allowed_alarm_types: set[str] = {
 }
 
 cat_model_weights_path: str = os.getenv(
-    "CAT_MODEL_WEIGHTS_PATH", "weights/yolo26s_int8_openvino_model"
+    "CAT_MODEL_WEIGHTS_PATH", "weights/yolo26s_openvino_model"
 )
 cat_conf_threshold: float = float(os.getenv("CAT_CONF_THRESHOLD", "0.20"))
 # MS COCO class IDs/names for Stage 1 animal ROI gating (15=cat, 16=dog)

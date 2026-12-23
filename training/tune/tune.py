@@ -14,23 +14,15 @@ import cv2
 import yaml
 from ultralytics import YOLO
 
-REPO_ROOT = next(
-    (
-        p
-        for p in Path(__file__).resolve().parents
-        if (p / "src" / "config.py").is_file()
-    ),
-    None,
-)
-if REPO_ROOT and str(REPO_ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 import config
+from vision import CascadeConfig, _locate_cat_crops
 
 # pylint: enable=import-error,wrong-import-position
 
 DEFAULT_BASE_WEIGHTS = Path("../runs/detect/prey_runs/yolo26s_prey/weights/best.pt")
-DEFAULT_CAT_GATE_WEIGHTS = Path("../s1/yolo26s_int8_openvino_model")
+DEFAULT_CAT_GATE_WEIGHTS = Path("../s1/weights/yolo26s_openvino_model")
 DEFAULT_DATASET_DIR = Path(".").resolve()
 DEFAULT_PROJECT = "runs/fine_tune"
 DEFAULT_RUN_NAME = "patio_update"
@@ -146,35 +138,6 @@ def _parse_yolo_labels(label_path: Path) -> list[YoloRow]:
     return rows
 
 
-def _expand_axis_to_min(
-    start: int, end: int, min_span: int, bound: int
-) -> tuple[int, int]:
-    """Expand a 1D interval [start, end) to at least min_span within [0, bound]."""
-    span = min(bound, min_span)
-    if end - start >= span:
-        return start, end
-    new_start = max(0, min(bound - span, ((start + end) // 2) - (span // 2)))
-    return new_start, new_start + span
-
-
-def _compute_crop_box(xyxy: Any, full_wh: tuple[int, int]) -> CropBox | None:
-    """Compute padded Stage 1 crop box matching vision._pad_crop_box."""
-    full_w, full_h = full_wh
-    cx1, cx2 = _expand_axis_to_min(
-        max(0, int(xyxy[0] - (xyxy[2] - xyxy[0]) * CROP_PAD_RATIO)),
-        min(full_w, int(xyxy[2] + (xyxy[2] - xyxy[0]) * CROP_PAD_RATIO)),
-        MIN_CROP_PX,
-        full_w,
-    )
-    cy1, cy2 = _expand_axis_to_min(
-        max(0, int(xyxy[1] - (xyxy[3] - xyxy[1]) * CROP_PAD_RATIO)),
-        min(full_h, int(xyxy[3] + (xyxy[3] - xyxy[1]) * CROP_PAD_RATIO)),
-        MIN_CROP_PX,
-        full_h,
-    )
-    return (cx1, cy1, cx2, cy2) if cx2 > cx1 and cy2 > cy1 else None
-
-
 def _crop_axis_span(
     center_px: float, size_px: float, c_start: int, c_end: int
 ) -> tuple[float, float]:
@@ -263,29 +226,23 @@ def _crops_for_image(
         images_dir=images_dir,
         labels_dir=labels_dir,
     )
-    results = cat_model.predict(
-        source=img,
-        classes=list(config.stage1_classes),
-        conf=CAT_GATE_CONF,
-        verbose=False,
+    crops = _locate_cat_crops(
+        img,
+        CascadeConfig(
+            cat_model=cat_model,
+            cat_conf=CAT_GATE_CONF,
+            pad_ratio=CROP_PAD_RATIO,
+            min_crop_px=MIN_CROP_PX,
+        ),
     )
 
-    seen_boxes: set[CropBox] = set()
     pos = neg = 0
-    for res in results or []:
-        boxes = getattr(res, "boxes", None)
-        if boxes is None or len(boxes) == 0:
-            continue
-        for xyxy in boxes.xyxy.cpu().numpy():
-            crop_box = _compute_crop_box(xyxy, ctx.full_wh)
-            if crop_box is None or crop_box in seen_boxes:
-                continue
-            seen_boxes.add(crop_box)
-            stem = f"{CROP_PREFIX}{img_path.stem}_{len(seen_boxes) - 1}"
-            if _write_crop_sample(ctx, crop_box, stem):
-                pos += 1
-            else:
-                neg += 1
+    for idx, crop_box in enumerate(crops):
+        stem = f"{CROP_PREFIX}{img_path.stem}_{idx}"
+        if _write_crop_sample(ctx, crop_box, stem):
+            pos += 1
+        else:
+            neg += 1
     return pos, neg
 
 
