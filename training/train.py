@@ -15,7 +15,7 @@ from ultralytics import YOLO
 DEFAULT_DATA_YAML = Path("prey_dataset/data.yaml")
 DEFAULT_PROJECT = "prey_runs"
 DEFAULT_RUN_NAME = "yolo26s_prey"
-DEFAULT_MODEL = "yolo26s.pt"
+DEFAULT_MODEL = "s1/yolo26s.pt"
 
 
 def parse_args() -> argparse.Namespace:
