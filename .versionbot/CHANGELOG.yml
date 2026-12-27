@@ -1,4 +1,14 @@
 - commits:
+    - subject: "patch: Update traefik Docker digest to 1b619d8"
+      hash: adfdd82f96115fcb48e98f59c059cd18dda3bcff
+      body: Update traefik
+      footer: {}
+      author: belodetek[bot]
+      nested: []
+  version: 0.3.3
+  title: ""
+  date: 2026-12-27T03:18:28.740Z
+- commits:
     - subject: "patch: Add Stage 1 cat/dog fine-tuning workflow and stacked-box
         suppression"
       hash: 19b13d6ce1461d8d40d233805648e8f5d4c07de1
