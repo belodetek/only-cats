@@ -1,4 +1,15 @@
 - commits:
+    - subject: "patch: Exclude prey from Cat/Dog and Unlabeled filters and preserve
+        Stage 1 boxes on negative relabel"
+      hash: 2b681447d2a443ff981af4fb2c9a56264eeded56
+      body: ""
+      footer: {}
+      author: Anton Belodedenko
+      nested: []
+  version: 0.3.4
+  title: ""
+  date: 2026-12-28T17:56:52.540Z
+- commits:
     - subject: "patch: Update traefik Docker digest to 1b619d8"
       hash: adfdd82f96115fcb48e98f59c059cd18dda3bcff
       body: Update traefik
