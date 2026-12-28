@@ -845,15 +845,35 @@ def _seed_mixed_dataset(sample_jpeg_bytes: bytes) -> None:
     dataset.save_clean_capture(
         stem="prey_hit_01",
         raw_image_bytes=sample_jpeg_bytes,
-        boxes=[dataset.YoloBox(cls=0, x=0.5, y=0.5, w=0.2, h=0.2)],
+        boxes=[
+            dataset.YoloBox(cls=0, x=0.5, y=0.5, w=0.2, h=0.2),
+            dataset.YoloBox(cls=15, x=0.45, y=0.5, w=0.4, h=0.5),
+        ],
         meta={"event_type": "ANIMAL"},
     )
+
+
+def _assert_negative_relabel_preserves_stage1(page: Page) -> None:
+    """Verify Negative relabeling strips Prey (0) while keeping Stage 1 Cat (15)."""
+    page.locator("[data-ds-filter='prey']").click()
+    expect(page.locator("#dataset-grid [data-ds-idx]")).to_have_count(1)
+    page.locator("#dataset-grid [data-ds-idx='0']").click()
+    expect(page.locator("#triage-svg rect")).to_have_count(2)
+    page.locator("#btn-label-clear").click()
+    expect(page.locator("#triage-svg rect")).to_have_count(1)
+    expect(page.locator("#triage-svg rect").first).to_have_attribute(
+        "stroke", "#22d3ee"
+    )
+    page.locator("#btn-close-triage").click()
+    expect(page.locator("[data-ds-filter='prey']")).to_have_text("Prey (0)")
+    expect(page.locator("[data-ds-filter='animal']")).to_have_text("Cat/Dog (1)")
+    expect(page.locator("[data-ds-filter='empty']")).to_have_text("Unlabeled (1)")
 
 
 def test_dataset_animal_filter_pagination_and_filtered_delete_in_browser(
     page: Page, live_ui_server, tmp_data_dirs, sample_jpeg_bytes
 ):
-    """Verify pagination, Cat/Dog (15/16) filter & box colors, and Yes/No filtered delete."""
+    """Verify pagination, Cat/Dog & Unlabeled filters, Negative relabeling, and delete."""
     base_url, _ = live_ui_server
     _ = tmp_data_dirs
     _seed_mixed_dataset(sample_jpeg_bytes)
@@ -877,7 +897,7 @@ def test_dataset_animal_filter_pagination_and_filtered_delete_in_browser(
     page.locator("#btn-ds-prev-page").click()
     expect(page.locator("#dataset-page-info")).to_have_text("1–12 of 14 · Page 1/2")
 
-    # 2. Switch to Cat/Dog (15/16) filter -> verify SVG colors (#22d3ee cat, #fbbf24 dog)
+    # 2. Switch to Cat/Dog (15/16 without prey) -> excludes prey_hit_01 even with cls=15
     page.locator("[data-ds-filter='animal']").click()
     expect(page.locator("#dataset-pagination")).to_be_hidden()
     expect(page.locator("#dataset-grid [data-ds-idx]")).to_have_count(2)
@@ -893,13 +913,14 @@ def test_dataset_animal_filter_pagination_and_filtered_delete_in_browser(
     )
     page.locator("#btn-close-triage").click()
 
-    # 3. Switch to Unlabeled filter -> test No (cancel) then Yes, Delete confirmation
+    # 3. Switch to Unlabeled (11 empty + 2 Cat/Dog = 13, excluding prey_hit_01) -> test delete
     page.locator("[data-ds-filter='empty']").click()
-    expect(page.locator("#dataset-grid [data-ds-idx]")).to_have_count(11)
+    expect(page.locator("#dataset-page-info")).to_have_text("1–12 of 13 · Page 1/2")
+    expect(page.locator("#dataset-grid [data-ds-idx]")).to_have_count(12)
     page.locator("#btn-delete-filtered").click()
     expect(page.locator("#delete-filtered-modal")).to_be_visible()
     expect(page.locator("#delete-filtered-desc")).to_contain_text(
-        "11 Unlabeled capture(s)"
+        "13 Unlabeled capture(s)"
     )
 
     page.locator("#btn-cancel-delete-filtered").click()
@@ -909,9 +930,9 @@ def test_dataset_animal_filter_pagination_and_filtered_delete_in_browser(
     page.locator("#btn-delete-filtered").click()
     page.locator("#btn-confirm-delete-filtered").click()
     expect(page.locator("#delete-filtered-modal")).to_be_hidden()
-    expect(page.locator("#toast")).to_contain_text("Deleted 11 Unlabeled images")
-    expect(page.locator("#dataset-count-badge")).to_have_text("3")
+    expect(page.locator("#toast")).to_contain_text("Deleted 13 Unlabeled images")
+    expect(page.locator("#dataset-count-badge")).to_have_text("1")
     expect(page.locator("#btn-delete-filtered")).to_be_disabled()
 
-    page.locator("[data-ds-filter='all']").click()
-    expect(page.locator("#dataset-grid [data-ds-idx]")).to_have_count(3)
+    # 4. Mark false-positive prey_hit_01 as Negative -> strips Prey (0), keeps Cat (15)
+    _assert_negative_relabel_preserves_stage1(page)

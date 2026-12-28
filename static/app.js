@@ -146,6 +146,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		defaultDrawClass: 0,
 		drag: null,
 	};
+	let datasetLoadSeq = 0;
 
 	const updateBanner = document.getElementById("update-banner");
 	const btnRefreshUi = document.getElementById("btn-refresh-ui");
@@ -1849,6 +1850,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		if (!datasetPanel || !datasetGrid) {
 			return;
 		}
+		const reqSeq = ++datasetLoadSeq;
 		if (reveal) {
 			datasetPanel.classList.remove("hidden");
 			datasetGrid.innerHTML =
@@ -1861,10 +1863,16 @@ document.addEventListener("DOMContentLoaded", () => {
 				`/ui/dataset/items?filter=${encodeURIComponent(datasetState.filter)}&offset=${offset}&limit=${datasetState.pageSize}`,
 				{ cache: "no-store" },
 			);
+			if (reqSeq !== datasetLoadSeq) {
+				return;
+			}
 			if (!resp.ok) {
 				throw new Error(`HTTP ${resp.status}`);
 			}
 			let payload = await resp.json();
+			if (reqSeq !== datasetLoadSeq) {
+				return;
+			}
 			let totalMatching = Number(payload.total ?? (payload.items || []).length);
 			if (
 				(!payload.items || payload.items.length === 0) &&
@@ -1880,10 +1888,16 @@ document.addEventListener("DOMContentLoaded", () => {
 					`/ui/dataset/items?filter=${encodeURIComponent(datasetState.filter)}&offset=${clampedOffset}&limit=${datasetState.pageSize}`,
 					{ cache: "no-store" },
 				);
+				if (reqSeq !== datasetLoadSeq) {
+					return;
+				}
 				if (!resp.ok) {
 					throw new Error(`HTTP ${resp.status}`);
 				}
 				payload = await resp.json();
+				if (reqSeq !== datasetLoadSeq) {
+					return;
+				}
 				totalMatching = Number(payload.total ?? (payload.items || []).length);
 			}
 
@@ -1903,6 +1917,9 @@ document.addEventListener("DOMContentLoaded", () => {
 			syncDatasetControls();
 			renderDatasetGrid();
 		} catch (err) {
+			if (reqSeq !== datasetLoadSeq) {
+				return;
+			}
 			if (reveal) {
 				datasetGrid.innerHTML = `<div class="col-span-full text-center text-xs text-rose-400 py-6">Failed to load captures (${err.message}).</div>`;
 				showToast(`Failed to load training images: ${err.message}`, "error");
@@ -2039,9 +2056,11 @@ document.addEventListener("DOMContentLoaded", () => {
 			return;
 		}
 		const updated = await resp.json();
+		const hasPrey = updated.boxes.some((b) => b.cls === 0);
 		item.boxes = updated.boxes;
-		item.has_prey = updated.boxes.some((b) => b.cls === 0);
-		item.has_animal = updated.boxes.some((b) => b.cls === 15 || b.cls === 16);
+		item.has_prey = hasPrey;
+		item.has_animal =
+			!hasPrey && updated.boxes.some((b) => b.cls === 15 || b.cls === 16);
 		renderSvgBoxes(item.boxes);
 		renderDatasetGrid();
 		if (advanceAfter) {
@@ -2077,6 +2096,8 @@ document.addEventListener("DOMContentLoaded", () => {
 					];
 				}
 			}
+		} else if (mode === "clear") {
+			nextBoxes = item.boxes.filter((b) => b.cls === 15 || b.cls === 16);
 		}
 
 		await persistBoxes(item, nextBoxes, !datasetState.editMode);
