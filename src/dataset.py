@@ -290,14 +290,19 @@ def parse_yolo_labels(label_path: Path) -> list[dict[str, Any]]:
 def _classify_boxes(
     boxes: list[dict[str, Any]], prey_ids: set[int]
 ) -> tuple[bool, bool, bool]:
-    """Return (has_prey, has_animal, is_empty) flags for a parsed YOLO box list."""
+    """Return (has_prey, has_animal, is_unlabeled) flags for a parsed YOLO box list."""
     has_prey = any(box["cls"] in prey_ids for box in boxes)
-    has_animal = any(box["cls"] in config.stage1_classes for box in boxes)
-    return has_prey, has_animal, len(boxes) == 0
+    is_unlabeled = not has_prey and all(
+        box["cls"] in config.stage1_classes for box in boxes
+    )
+    has_animal = is_unlabeled and any(
+        box["cls"] in config.stage1_classes for box in boxes
+    )
+    return has_prey, has_animal, is_unlabeled
 
 
 def _matches_filter(
-    filter_mode: str, has_prey: bool, has_animal: bool, is_empty: bool
+    filter_mode: str, has_prey: bool, has_animal: bool, is_unlabeled: bool
 ) -> bool:
     """Return True if an item's classification flags satisfy filter_mode."""
     if filter_mode == FILTER_PREY:
@@ -305,7 +310,7 @@ def _matches_filter(
     if filter_mode == FILTER_ANIMAL:
         return has_animal
     if filter_mode == FILTER_EMPTY:
-        return is_empty
+        return is_unlabeled
     return True
 
 
@@ -389,17 +394,17 @@ def list_dataset_items(
 
     for img_path in files:
         boxes = parse_yolo_labels(_label_path_for(img_path))
-        has_prey, has_animal, is_empty = _classify_boxes(boxes, prey_ids)
+        has_prey, has_animal, is_unlabeled = _classify_boxes(boxes, prey_ids)
 
         counts[FILTER_ALL] += 1
         if has_prey:
             counts[FILTER_PREY] += 1
         if has_animal:
             counts[FILTER_ANIMAL] += 1
-        if is_empty:
+        if is_unlabeled:
             counts[FILTER_EMPTY] += 1
 
-        if not _matches_filter(filter_mode, has_prey, has_animal, is_empty):
+        if not _matches_filter(filter_mode, has_prey, has_animal, is_unlabeled):
             continue
 
         matched.append(
@@ -461,7 +466,9 @@ def save_image_labels(filename: str, boxes: list[YoloBox]) -> list[dict[str, Any
     ]
     content = ("\n".join(lines) + "\n") if lines else ""
     _atomic_write_bytes(label_path, content.encode("utf-8"))
-    return parse_yolo_labels(label_path)
+    updated = parse_yolo_labels(label_path)
+    publish_dataset_event("updated", filename=img_path.name)
+    return updated
 
 
 def delete_dataset_item(filename: str) -> None:

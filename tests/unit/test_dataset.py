@@ -53,7 +53,7 @@ def test_list_filter_and_thumbnail_generation(tmp_data_dirs):
     _write_sample_capture(images_dir, labels_dir, "unlabeled.jpg", None)
 
     all_res = dataset.list_dataset_items(filter_mode="all")
-    assert all_res["counts"] == {"all": 4, "prey": 1, "animal": 2, "empty": 1}
+    assert all_res["counts"] == {"all": 4, "prey": 1, "animal": 1, "empty": 2}
     assert all_res["total"] == 4
 
     paged_res = dataset.list_dataset_items(filter_mode="all", offset=1, limit=2)
@@ -64,19 +64,23 @@ def test_list_filter_and_thumbnail_generation(tmp_data_dirs):
     assert prey_res["total"] == 1
     assert prey_res["items"][0]["filename"] == "prey_hit.jpg"
     assert prey_res["items"][0]["has_prey"] is True
-    assert prey_res["items"][0]["has_animal"] is True
+    assert prey_res["items"][0]["has_animal"] is False
 
     animal_res = dataset.list_dataset_items(filter_mode="animal")
-    assert animal_res["total"] == 2
-    assert {it["filename"] for it in animal_res["items"]} == {
-        "cat_only.jpg",
-        "prey_hit.jpg",
-    }
-    assert all(it["has_animal"] is True for it in animal_res["items"])
+    assert animal_res["total"] == 1
+    assert {it["filename"] for it in animal_res["items"]} == {"cat_only.jpg"}
+    assert all(
+        it["has_animal"] is True and it["has_prey"] is False
+        for it in animal_res["items"]
+    )
 
     empty_res = dataset.list_dataset_items(filter_mode="empty")
-    assert empty_res["total"] == 1
-    assert empty_res["items"][0]["filename"] == "unlabeled.jpg"
+    assert empty_res["total"] == 2
+    assert {it["filename"] for it in empty_res["items"]} == {
+        "cat_only.jpg",
+        "unlabeled.jpg",
+    }
+    assert all(it["has_prey"] is False for it in empty_res["items"])
 
     thumb_bytes = dataset.get_image_bytes("prey_hit.jpg", thumb=True)
     # pylint: disable=no-member
@@ -219,10 +223,15 @@ def test_dataset_api_purge_requires_delete_confirmation(tmp_data_dirs):
 def test_dataset_api_delete_filtered_requires_confirm_and_scopes_to_filter(
     tmp_data_dirs,
 ):
-    """Verify DELETE /ui/dataset/filtered validates confirm/filter and deletes only matches."""
+    """Verify DELETE /ui/dataset/filtered validates confirm/filter and never deletes prey."""
     images_dir, labels_dir = tmp_data_dirs
 
-    _write_sample_capture(images_dir, labels_dir, "prey_01.jpg", "0 0.5 0.5 0.2 0.2\n")
+    _write_sample_capture(
+        images_dir,
+        labels_dir,
+        "prey_01.jpg",
+        "0 0.5 0.5 0.2 0.2\n15 0.5 0.5 0.6 0.6\n",
+    )
     _write_sample_capture(images_dir, labels_dir, "cat_01.jpg", "15 0.5 0.5 0.5 0.5\n")
     _write_sample_capture(images_dir, labels_dir, "dog_02.jpg", "16 0.4 0.4 0.3 0.3\n")
     _write_sample_capture(images_dir, labels_dir, "empty_01.jpg", "")
@@ -246,23 +255,7 @@ def test_dataset_api_delete_filtered_requires_confirm_and_scopes_to_filter(
     assert all_rejected.status_code == 400
     assert len(list(images_dir.glob("*.jpg"))) == 4
 
-    # Delete only unlabeled (empty) captures
-    del_empty = client.request(
-        "DELETE", "/ui/dataset/filtered", json={"filter": "empty", "confirm": True}
-    )
-    assert del_empty.status_code == 200
-    assert del_empty.json() == {
-        "deleted_filter": "empty",
-        "deleted_images": 1,
-        "deleted_labels": 1,
-        "deleted_meta": 1,
-    }
-    assert not (images_dir / "empty_01.jpg").exists()
-    assert (images_dir / "prey_01.jpg").exists()
-    assert (images_dir / "cat_01.jpg").exists()
-    assert (images_dir / "dog_02.jpg").exists()
-
-    # Delete Cat/Dog (animal: 15/16) captures while preserving prey_01.jpg
+    # Delete Cat/Dog (animal: 15/16 without prey) while preserving prey_01.jpg + empty_01.jpg
     del_animal = client.request(
         "DELETE", "/ui/dataset/filtered", json={"filter": "animal", "confirm": True}
     )
@@ -275,4 +268,21 @@ def test_dataset_api_delete_filtered_requires_confirm_and_scopes_to_filter(
     }
     assert not (images_dir / "cat_01.jpg").exists()
     assert not (images_dir / "dog_02.jpg").exists()
+    assert (images_dir / "prey_01.jpg").exists()
+    assert (images_dir / "empty_01.jpg").exists()
+
+    # Delete Unlabeled (empty + Stage 1 15/16-only) while preserving prey_01.jpg
+    _write_sample_capture(images_dir, labels_dir, "cat_03.jpg", "15 0.3 0.3 0.4 0.4\n")
+    del_empty = client.request(
+        "DELETE", "/ui/dataset/filtered", json={"filter": "empty", "confirm": True}
+    )
+    assert del_empty.status_code == 200
+    assert del_empty.json() == {
+        "deleted_filter": "empty",
+        "deleted_images": 2,
+        "deleted_labels": 2,
+        "deleted_meta": 1,
+    }
+    assert not (images_dir / "empty_01.jpg").exists()
+    assert not (images_dir / "cat_03.jpg").exists()
     assert (images_dir / "prey_01.jpg").exists()
